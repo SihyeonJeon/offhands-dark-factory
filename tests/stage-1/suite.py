@@ -721,6 +721,18 @@ def change_validation(c, o):
     w.assert_matches("after changes")
 
 
+@test("D2", "R50", "R51")
+def windows_returned_in_given_order(c, o):
+    """Lead decision D2: windows are returned in the order last given."""
+    w = W(c, base_reset(deployments=[{"deployment_id": "d1", "team_id": "t1", "criticality": 3, "windows": [5, 1]}]))
+    r = c.get("/deployments/d1", OPS)
+    check(r.json["deployment"]["windows"] == [5, 1], f"windows from reset in given order (D2): {r!r}")
+    r = c.post("/deployments/d1/changes", {"day": 1, "windows": [6, 0, 3]}, OPS)
+    expect(r, 200)
+    check(r.json["deployment"]["windows"] == [6, 0, 3], f"change answer windows in given order (D2): {r!r}")
+    check(c.get("/deployments/d1", T1).json["deployment"]["windows"] == [6, 0, 3], "GET after change (D2)")
+
+
 @test("R52", "R53", "R65", "R66")
 def change_moves_weight_not_fix_by(c, o):
     w = W(c)
@@ -1598,6 +1610,8 @@ COVERAGE_NOTES = {
     "R10": "Not testable through the public HTTP interface (a published port needs a network); left to the harness.",
     "R67": "score.py (quarter loss of the service's plans vs the S§14 starting policy on the same generated inputs).",
     "R77": "score.py; the held quarters of world_1.py are the harness's measure.",
+    "R78": "Provenance; not testable through the API.",
+    "D1": "tokens_success_shape, tokens_invalid_bodies (role in feed/scanner or team_id).",
 }
 
 
@@ -1620,8 +1634,7 @@ def main():
         for t in TESTS:
             print(f"{t['name']:45s} {' '.join(t['reqs'])}")
         print()
-        for n in range(1, 78):
-            r = f"R{n}"
+        for r in [f"R{n}" for n in range(1, 79)] + ["D1", "D2"]:
             print(f"{r:4s} {', '.join(cov.get(r, [])) or '-- ' + COVERAGE_NOTES.get(r, 'NOT COVERED')}")
         return 0
 
@@ -1656,7 +1669,7 @@ def main():
           ", ".join(f"{m} {p.split('?')[0]} {el:.3f}s" for el, m, p in lat[:3]))
     if over:
         print(f"R12: {len(over)} requests over 1 s (any is a failure of the per-request timeout)")
-    failed_reqs = sorted({r for t, _ in res["FAIL"] + res["ERROR"] for r in t["reqs"]}, key=lambda r: int(r[1:]))
+    failed_reqs = sorted({r for t, _ in res["FAIL"] + res["ERROR"] for r in t["reqs"]}, key=lambda r: (r[0], int(r[1:])))
     print(f"PASS {len(res['PASS'])}  FAIL {len(res['FAIL'])}  ERROR {len(res['ERROR'])}  SKIP {len(res['SKIP'])}")
     if failed_reqs:
         print("ledger numbers with a failing test: " + " ".join(failed_reqs))

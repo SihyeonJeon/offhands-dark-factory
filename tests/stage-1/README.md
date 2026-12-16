@@ -38,7 +38,7 @@ Exit status is 0 only when no test failed and no request exceeded 1 s.
 - R26: JSON numbers with a fraction part (`1.0`, `2.0`) are not integers -> 422 (ledger R26).
 - `/tokens` per lead decision D1: exactly one of `role` in {feed, scanner} or `team_id`. The answer for a role
   is checked only for `day` and for not repeating the token.
-- Windows are compared as sets (spec gives no order; D2 is not tested).
+- Windows are compared as sets everywhere except `windows_returned_in_given_order`, which tests lead decision D2.
 - Missing/invalid `Idempotency-Key` is placed with body validation: after 404 path ids, before stale_time (S§4 order).
 - R60 (lead reading): a version change that stays exposed keeps `opened_day`/`fix_by` and updates `version`.
 - R76: besides foreign documents, an export with one top-level field added or removed is "a document the
@@ -98,8 +98,8 @@ R46  advisory_create_and_get
 R47  scan_replaces_and_orders
 R48  scan_validation
 R49  scan_validation
-R50  scan_replaces_and_orders
-R51  change_validation
+R50  scan_replaces_and_orders, windows_returned_in_given_order
+R51  change_validation, windows_returned_in_given_order
 R52  change_moves_weight_not_fix_by
 R53  change_moves_weight_not_fix_by
 R54  exposure_open_close_reopen, random_walk_matches_model
@@ -126,4 +126,7 @@ R74  export_import_roundtrip, import_mid_plan_day
 R75  export_import_roundtrip, import_mid_plan_day
 R76  import_foreign_documents
 R77  -- score.py; the held quarters of world_1.py are the harness's measure.
+R78  -- Provenance; not testable through the API.
+D1   -- tokens_success_shape, tokens_invalid_bodies (role in feed/scanner or team_id).
+D2   windows_returned_in_given_order
 ```
