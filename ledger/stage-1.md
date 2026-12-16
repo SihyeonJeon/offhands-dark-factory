@@ -22,7 +22,7 @@ Each line is one testable requirement. `S§n` = spec section. Status column is f
 - R13. Disk kept across container restart; state survives restart including SIGKILL: every response sent stays true afterward (durable before responding).
 
 ## C. Days, versions, ranges, names (S§3)
-- R14. Every state-changing request carries `day`, integer ≥ 0; service never uses its own clock.
+- R14. Every state-changing request (except `/_test/reset` and `/_test/import`) carries `day`, integer ≥ 0; service never uses its own clock. Installed upgrades are never inferred from plans; only scans change what runs.
 - R15. `day` lower than highest accepted day → `409 stale_time`, changing nothing. Equal day is allowed.
 - R16. Highest accepted day rises only with a `200`/`201` response.
 - R17. Day d is in windows when `d mod 7` ∈ windows.
@@ -48,17 +48,17 @@ Each line is one testable requirement. `S§n` = spec section. Status column is f
 - R33. All endpoints except `/health` and `/_test/*` require `Authorization: Bearer <token>`; missing/unknown → `401 unauthenticated`; known but not allowed → `403 forbidden`.
 - R34. Permissions: feed = releases, advisories, exploited; scanner = scans; team = read own deployments & their exposures; ops = plans, changes, tokens, read all deployments/exposures/advisories/summary.
 - R35. Another team's deployment is `404 not_found` to a team (not 403).
-- R36. `POST /tokens` (ops) body: `token`, `day`, and exactly one of `role` (value `"feed"` or `"scanner"`) or `team_id`. Anything else → 422. → `200 {"token": {"team_id": "t1", "day": 12}}` (or `{"role": ..., "day": ...}`); response never repeats the token.
+- R36. `POST /tokens` (ops) body: `token`, `day`, and exactly one of `role` (value `"feed"` or `"scanner"`) or `team_id`. Anything else → 422. → `200 {"token": {"team_id": "t1", "day": 12}}` (or `{"token": {"role": ..., "day": ...}}`); response never repeats the token.
 - R37. Unknown team in `/tokens` → `404 not_found`.
 - R38. A token any caller holds or has ever held → `409 token_taken`.
 - R39. After rotation the old token is unknown (401) and the new one acts as that caller.
 
 ## F. Releases (S§6)
-- R40. `POST /releases` (feed) {package, version, day} → `201 {"release": {...}}`. Package exists once it has a release.
+- R40. `POST /releases` (feed) {package, version, day} → `201 {"release": {"package","version","day"}}`. Package exists once it has a release.
 - R41. Same package+version again → `409 already_released`.
 
 ## G. Advisories (S§7)
-- R42. `POST /advisories` (feed): advisory_id, package, ranges (1–10), severity int 0–100, likelihood int 0–1000, day. Package need not be released. → 201 with `published_day` = day, `exploited_day` null.
+- R42. `POST /advisories` (feed): advisory_id, package, ranges (1–10), severity int 0–100, likelihood int 0–1000, day. Package need not be released. → 201 `{"advisory": {...}}` with all given fields, `published_day` = day (no `day` key), `exploited_day` null. Same full wrapper for R45/R46.
 - R43. Known advisory_id → `409 already_exists`.
 - R44. Publishing opens exposures immediately for deployments currently running an affected version (opened_day = publish day).
 - R45. `POST /advisories/{id}/exploited` (feed) {day} → 200 with exploited_day set; already flagged → `409 already_exploited`; unknown id → 404.
@@ -68,7 +68,7 @@ Each line is one testable requirement. `S§n` = spec section. Status column is f
 - R47. `POST /deployments/{id}/scans` (scanner) {day, packages[{package,version}]} → `200 {"deployment": {...}}`; list replaces everything; empty list = runs nothing.
 - R48. Package listed twice in a scan → 422.
 - R49. Package+version not released → `409 unknown_release` (state check, after stale_time).
-- R50. `GET /deployments/{id}` (team own, ops): deployment_id, team_id, criticality, windows, packages (sorted by package), last_scan_day (null before first scan). Values are those current as of the highest accepted day.
+- R50. `GET /deployments/{id}` (team own, ops) → `{"deployment": {...}}`: deployment_id, team_id, criticality, windows, packages (sorted by package), last_scan_day (null before first scan; equals the latest scan's day even for an empty scan). Values current as of the highest accepted day.
 - R51. `POST /deployments/{id}/changes` (ops) {day, criticality?, windows?}; at least one of the two, each validated as in R31 → 200 `{"deployment": ...}`.
 - R52. From the change's day on, record, weights and later plans use the new values.
 - R53. A change never moves an open exposure's fix_by.
@@ -80,7 +80,7 @@ Each line is one testable requirement. `S§n` = spec section. Status column is f
 - R57. exploited true once advisory has exploited_day; overdue true when highest accepted day > fix_by.
 - R58. `GET /exposures` → `{"exposures": [...], "has_more": bool}` open only, ordered by deployment_id then advisory_id; team sees only own; ops all.
 - R59. Query `deployment_id` filter (unknown or other team's → 404); `limit` 1–500 default 100; `after` = `<deployment_id>/<advisory_id>` continues strictly after it. Bad limit / malformed after → 422.
-- R60. A scan that changes the version but stays inside a range keeps the same exposure (same opened_day) with updated `version`. (lead reading of R2/R54)
+- R60. One exposure per (deployment, advisory) at a time, even across overlapping ranges. A scan that changes the version but stays exposed (same range, or a direct move between disjoint affected ranges) keeps the same exposure (same opened_day/fix_by) with updated `version`. (lead reading of R2/R54)
 
 ## J. Plans (S§10)
 - R61. `POST /plans` (ops) {day, slots 0–1000} → `201 {"plan": {"day","slots","upgrades":[{deployment_id,package,version}]}}`, following R3/R4.
@@ -90,7 +90,7 @@ Each line is one testable requirement. `S§n` = spec section. Status column is f
 
 ## K. Risk & summary (S§11)
 - R65. weight(d) = criticality(on d) × severity × (10 if exploited_day ≤ d else 1) × (5 if d > fix_by else 1).
-- R66. `GET /summary` (ops) → {day (highest accepted), open_exposures, overdue, exploited_open, risk}.
+- R66. `GET /summary` (ops) → {day (highest accepted), open_exposures, overdue, exploited_open, risk}: fleet-wide counts; exploited_open = open exposures with exploited true; risk = sum of open exposures' weights on that day; zeros when empty.
 - R67. Loss = Σ over quarter days of weights of exposures that hold after that day's plan is carried out. Lower is better; starting policy (S§14) is the zero mark.
 
 ## L. Idempotency (S§12)
@@ -107,8 +107,11 @@ Each line is one testable requirement. `S§n` = spec section. Status column is f
 - R76. Import of a document the service did not produce → 422, changes nothing.
 
 ## N. Plan quality (S§14, scored)
-- R77. Plans must beat the starting policy's quarter loss on held quarters of `world_1.py` (`held.quarter_score`). Never worse than the starting policy.
+- R77. Scoring goal, not a contract rule (S§14 "a starting point, not a requirement"): lower quarter loss than the starting policy on `world_1.py` quarters (`held.quarter_score`; a tie or worse scores 0). Reference policy for comparisons: weight desc, ties deployment_id asc then advisory_id asc, first upgrade per deployment+package, oldest newer release outside all that advisory's ranges, stop at slots or exhaustion.
+
+## O. Provenance (S§0)
+- R78. No source code, API documentation or schemas from existing products in this domain are used; commit messages name references consulted.
 
 ## Lead decisions on open points
 - D1. `/tokens` body reads as exactly one of `role` ∈ {"feed","scanner"} or `team_id` (consistent with world_1.py's rotation call).
-- D2. `windows` are returned in the order last given (the simulator always sends them ascending).
+- D2. `windows` are returned in the order last given (the simulator always sends them ascending); examiner tests an unsorted input like [5,1] separately.
