@@ -42,12 +42,18 @@ small{color:var(--muted);font-size:13px}
 .art{background:radial-gradient(ellipse at 50% 48%,#185259,#0f303c 65%,#102633);display:grid;place-items:center;overflow:hidden}
 .art svg{width:100%;height:auto}
 #error{margin-top:14px;color:#ab2e38;background:#fff1f1;padding:12px 14px;border-radius:8px;border:1px solid #f6ccca}
-#notice{margin:20px auto;text-align:center;font-weight:600;color:var(--teal)}
+#notice{position:fixed;z-index:1;left:50%;transform:translateX(-50%);bottom:24px;
+ display:flex;align-items:center;gap:10px;white-space:nowrap;padding:10px 18px;
+ color:white;background:#103b40;border-radius:28px;box-shadow:0 4px 20px #10223133}
+#notice:before{content:"";width:12px;height:12px;border:2px solid #71f1c255;
+ border-top-color:var(--mint);border-radius:50%;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){#notice:before{animation:none}}
 .title{margin:36px 0 23px}
 .title p{margin-top:7px}
 #refresh{display:flex;gap:9px;align-items:center}
 .metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-bottom:26px}
-.metric{padding:21px 23px;min-width:0}
+.metric{padding:21px 23px;min-width:0;container-type:inline-size}
 .metric>div{display:flex;justify-content:space-between;gap:5px;align-items:center;color:var(--muted);font-size:14px;font-weight:550}
 .metric svg{height:21px;width:21px;stroke:var(--teal);fill:none;stroke-width:1.7}
 .metric:nth-child(2) svg{stroke:#a96300}
@@ -55,7 +61,7 @@ small{color:var(--muted);font-size:13px}
 .metric:last-child{background:#113443;border-color:#113443;color:white}
 .metric:last-child>div{color:#d6ebe8}
 .metric:last-child svg{stroke:var(--mint)}
-.metric strong{display:block;font-size:clamp(22px,3vw,34px);margin-top:8px;letter-spacing:-1px;line-height:1.25;font-weight:650;overflow-wrap:anywhere}
+.metric strong{display:block;font-size:clamp(17px,17cqw,34px);font-variant-numeric:tabular-nums;margin-top:8px;letter-spacing:-1px;line-height:1.25;font-weight:650;overflow-wrap:anywhere}
 .tools{padding:20px 24px}
 .tools p{font-size:13px;margin-top:3px}
 .tools label{color:var(--muted);font-size:14px}
@@ -65,18 +71,19 @@ th,td{padding:15px 16px;border-top:1px solid #e4ebef;overflow-wrap:anywhere}
 th:first-child,td:first-child{padding-left:24px;width:19%}
 th:nth-child(3){width:22%}
 th:nth-child(5){width:12%}
+th:last-child{width:150px}
 th{background:#f7f9fa;color:var(--muted);font-size:12px;letter-spacing:.4px;font-weight:630}
 tr:hover{background:#f8fcfb}
 td:first-child{font-weight:600}
 td:nth-child(3),td:nth-child(4){font:13px/1.5 ui-monospace,monospace}
-.badge{display:inline-flex;align-items:center;gap:7px;border-radius:30px;padding:4px 10px;font-size:13px;font-weight:600;color:#146550;background:#dcf7ed}
+.badge{display:inline-flex;align-items:center;gap:7px;border-radius:30px;padding:4px 10px;font-size:13px;font-weight:600;white-space:nowrap;color:#146550;background:#dcf7ed}
 .badge:before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
 .overdue{background:#fff1d6;color:#945101}
 .exploited{background:#fee6e9;color:#a3293e}
 #empty{text-align:center;padding:52px 20px;border-top:1px solid var(--border)}
 #empty p{margin-top:6px}
 main{padding-bottom:50px}
-@media(max-width:840px){
+@media(max-width:960px){
 .metrics{grid-template-columns:1fr 1fr;gap:12px}
 #access{grid-template-columns:1fr;max-width:450px;margin-top:40px}
 .art{grid-row:1;height:145px}
@@ -105,7 +112,7 @@ header .wrap{min-height:62px}
 #session #token,#session #open{display:block;width:140px;height:38px;font-size:14px;padding:7px 12px;margin:0}
 #session #token{color:white;background:#1b3545;border:1px solid #597080}
 #session #open{background:var(--mint);color:var(--ink);width:auto}
-@media(max-width:710px){
+@media(max-width:760px){
 header .wrap{flex-wrap:wrap;padding:12px 0}
 #session:has(form){width:100%;justify-content:space-between}
 #session form{flex:1;min-width:0}
@@ -113,6 +120,20 @@ header .wrap{flex-wrap:wrap;padding:12px 0}
 #session #open{white-space:nowrap}
 header:has(#session form) #lock{position:absolute;right:4%;top:12px}
 }
+@media(max-width:540px){
+ #access{margin-top:18px}
+ .art{height:112px}
+ .art svg{transform:translateY(-94px)}
+ form{padding:22px}
+ form label{margin-top:18px}
+ #empty{padding:24px 16px}
+ .metric{padding:12px}
+ .metric>div{font-size:12px}
+ .title h1{font-size:clamp(20px,6.3vw,25px)}
+ .title{gap:6px}
+ #refresh{font-size:13px;padding:8px}
+}
+@media(max-height:600px) and (max-width:540px){.art{display:none}}
 </style>
 </head>
 <body>
@@ -127,10 +148,10 @@ header:has(#session form) #lock{position:absolute;right:4%;top:12px}
 <h1>Fleet overview</h1>
 <p>Sign in to review exposures, patch deadlines and risk across your deployments.</p>
 <label for="token">Ops token</label>
-<input id="token" data-testid="dashboard-token" type="text" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="Enter your ops token">
+<input id="token" data-testid="dashboard-token" type="text" aria-label="Ops token" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="Enter your ops token">
 <div id="error" data-testid="dashboard-error" role="alert" hidden></div>
 <button class="primary" data-testid="dashboard-open" id="open">Open dashboard <span aria-hidden="true">→</span></button>
-<small>Your token stays in this tab until you sign out.</small>
+<small>This tab forgets your token on sign-out.</small>
 </form>
 <div class="art" aria-hidden="true">
 <svg viewBox="0 0 440 490" xmlns="http://www.w3.org/2000/svg">
@@ -218,6 +239,7 @@ function signOut() {
  request++;
  el('access').prepend(el('login'));
  el('open').disabled=el('refresh').disabled=false;
+ el('token').readOnly=false;
  el('token').value='';
  el('eco').value='';
  el('fleet').hidden=el('lock').hidden=el('notice').hidden=true;
@@ -229,6 +251,7 @@ function signOut() {
 async function load() {
  const turn=++request;
  el('error').hidden=true;
+ el('token').readOnly=true;
  el('notice').hidden=false;
  el('open').disabled=el('refresh').disabled=true;
  const get=async path=>{
@@ -247,10 +270,11 @@ async function load() {
   if (turn!==request) return;
   signOut();
   el('error').hidden=false;
-  el('error').textContent=error.message==='auth'?'Access denied. Enter a valid ops token.':'Fleet unavailable. Please try again.';
+  el('error').textContent=error.message==='auth'?'Enter a valid ops token.':'Fleet unavailable. Please try again.';
  } finally {
   if (turn===request) {
    el('notice').hidden=true;
+   el('token').readOnly=false;
    el('open').disabled=el('refresh').disabled=false;
   }
  }
