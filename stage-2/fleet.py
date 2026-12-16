@@ -201,4 +201,123 @@ class Fleet:
                     break
         return upgrades
 
-    plan = starting_policy
+    def choices(self, package):
+        # A bit per advisory. Union its intervals before recording where
+        # each bit turns on or off, even if the intervals overlap.
+        versions = sorted(self.versions[package])
+        changes = [0] * (len(versions) + 1)
+        ids = list(self.by_package[package])
+        for i, aid in enumerate(ids):
+            intervals = []
+            for r in self.advisories[aid]["ranges"]:
+                lo = bisect_left(versions, version(package[0], r["introduced"])) if r["introduced"] else 0
+                hi = bisect_left(versions, version(package[0], r["fixed"])) if r["fixed"] else len(versions)
+                intervals.append((lo, hi))
+            end = 0
+            for lo, hi in sorted(intervals):
+                lo = max(lo, end)
+                if lo < hi:
+                    changes[lo] ^= 1 << i
+                    changes[hi] ^= 1 << i
+                    end = hi
+        mask = 0
+        masks, latest = {}, {}
+        for v, delta in zip(versions, changes):
+            mask ^= delta
+            masks[v] = mask
+            if v not in self.yanked[package]:
+                latest[mask] = v
+        # A clean newest release maximizes gain and wins every tie.
+        if latest and latest.get(0) == max(latest.values()):
+            latest = {0: latest[0]}
+        return ids, masks, latest
+
+    def plan(self, day, slots):
+        if os.getenv("POLICY") == "baseline":
+            return self.starting_policy(day, slots)
+        if not slots:
+            return []
+        choices = {}
+        scores = {}
+        candidates = []
+        for d, dep in self.deps.items():
+            windows = dep["windows"]
+            if not self.eligible(d, day):
+                continue
+            gap = next(n for n in range(1, 8) if (day+n) % 7 in windows)
+            packages = {package(self.advisories[aid]) for aid in self.open[d]}
+            for p in packages:
+                if p not in choices:
+                    choices[p] = self.choices(p)
+                ids, masks, latest = choices[p]
+                current = version(p[0], self.running[d][p])
+                before = masks[current]
+                # Equal exposure deadlines and windows imply equal costs,
+                # independent of deployment criticality (applied below).
+                key = (p, current, gap, tuple(self.open[d][aid][1] for aid in ids
+                                               if aid in self.open[d]))
+                if key in scores:
+                    gain, target = scores[key]
+                    candidates.append((-gain * dep["criticality"], d, p, target))
+                    continue
+                values = {}
+
+                def cost(mask):
+                    # Approximate additional risk before the next opportunity,
+                    # with a three-day allowance for competition for slots.
+                    total = 0
+                    while mask:
+                        bit = mask & -mask
+                        mask ^= bit
+                        if bit not in values:
+                            aid = ids[bit.bit_length()-1]
+                            a = self.advisories[aid]
+                            due = (self.open[d][aid][1] if aid in self.open[d]
+                                   else deadline(day, a["severity"]))
+                            days = gap + 3
+                            late = min(days, max(0, day + days - 1 - due))
+                            impact = (10000 if a["exploited_day"] is not None
+                                      else 1000 + 2 * a["likelihood"])
+                            values[bit] = impact * a["severity"] * (days + 4 * late)
+                        total += values[bit]
+                    return total
+
+                # A newer target with identical coverage dominates an older one.
+                # Even a net-negative choice may be required by rule 4.
+                best = None
+                for after, target in latest.items():
+                    if target <= current or not before & ~after:
+                        continue
+                    gain = cost(before & ~after) - cost(after & ~before)
+                    row = gain, target
+                    if best is None or row > best:
+                        best = row
+                if best:
+                    scores[key] = best[0], best[1]
+                    candidates.append((-best[0] * dep["criticality"], d, p, best[1]))
+
+        # Each pair nominated exactly one slot. Groups are disjoint, so
+        # selecting the largest combined gains cannot double-book a pair.
+        groups = defaultdict(list)
+        for cost, d, p, target in candidates:
+            groups[p, target, d if p[0] == "plain" else ""].append((cost, d))
+        ranked = sorted((sum(c for c, _ in rows), slot) for slot, rows in groups.items())
+        upgrades = []
+        taken = set()
+        for _, slot in ranked[:slots]:
+            p, target, _ = slot
+            for _, d in sorted(groups[slot]):
+                upgrades.append(self.upgrade(d, p, target))
+                taken.add((d, p))
+        # A shared slot with a clean target can also help deployments
+        # that have no currently fixable advisory, without extra time.
+        for _, (p, target, owner) in ranked[:slots]:
+            if owner or choices[p][1][target]:
+                continue
+            for d in sorted(self.deps):
+                text = self.running[d].get(p)
+                if (text and (d, p) not in taken and self.eligible(d, day)
+                        and version(p[0], text) < target):
+                    upgrades.append(self.upgrade(d, p, target))
+                    taken.add((d, p))
+        return upgrades
