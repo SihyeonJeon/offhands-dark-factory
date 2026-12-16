@@ -1,5 +1,6 @@
+import os
 from collections import defaultdict
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 
 from validation import require, version
 
@@ -143,7 +144,7 @@ class Fleet:
         self.day = day
         return answer
 
-    def plan(self, day, slots):
+    def starting_policy(self, day, slots):
         # Section 14. Only the highest-ranked closer per deployment/package
         # can ever be selected, so discard the rest before sorting.
         best = {}
@@ -165,3 +166,87 @@ class Fleet:
                     best[d, p] = min(best.get((d, p), row), row)
         return [dict(deployment_id=d, package=p, version=v)
                 for _, d, _, p, v in sorted(best.values())[:slots]]
+
+    def choices(self, package):
+        # A bit per advisory. Union its intervals before recording where
+        # each bit turns on or off, even if the intervals overlap.
+        releases = sorted(self.versions[package], key=version)
+        versions = list(map(version, releases))
+        changes = [0] * (len(versions) + 1)
+        ids = list(self.by_package[package])
+        for i, aid in enumerate(ids):
+            intervals = []
+            for r in self.advisories[aid]["ranges"]:
+                lo = bisect_left(versions, version(r["introduced"])) if r["introduced"] else 0
+                hi = bisect_left(versions, version(r["fixed"])) if r["fixed"] else len(versions)
+                intervals.append((lo, hi))
+            end = 0
+            for lo, hi in sorted(intervals):
+                lo = max(lo, end)
+                if lo < hi:
+                    changes[lo] ^= 1 << i
+                    changes[hi] ^= 1 << i
+                    end = hi
+        mask = 0
+        masks, latest = {}, {}
+        for v, delta in zip(releases, changes):
+            mask ^= delta
+            masks[v] = mask
+            latest[mask] = v
+        return ids, masks, latest
+
+    def plan(self, day, slots):
+        if os.getenv("POLICY") == "baseline":
+            return self.starting_policy(day, slots)
+        if not slots:
+            return []
+        choices = {}
+        candidates = []
+        for d, dep in self.deps.items():
+            windows = dep["windows"]
+            if day % 7 not in windows:
+                continue
+            gap = next(n for n in range(1, 8) if (day+n) % 7 in windows)
+            packages = {self.advisories[aid]["package"] for aid in self.open[d]}
+            for p in packages:
+                if p not in choices:
+                    choices[p] = self.choices(p)
+                ids, masks, latest = choices[p]
+                current = self.running[d][p]
+                before = masks[current]
+                values = {}
+
+                def cost(mask):
+                    # Approximate additional risk before the next opportunity,
+                    # with a three-day allowance for competition for slots.
+                    total = 0
+                    while mask:
+                        bit = mask & -mask
+                        mask ^= bit
+                        if bit not in values:
+                            aid = ids[bit.bit_length()-1]
+                            a = self.advisories[aid]
+                            due = (self.open[d][aid][1] if aid in self.open[d]
+                                   else deadline(day, a["severity"]))
+                            days = gap + 3
+                            late = min(days, max(0, day + days - 1 - due))
+                            impact = (10000 if a["exploited_day"] is not None
+                                      else 1000 + 2 * a["likelihood"])
+                            values[bit] = impact * a["severity"] * (days + 4 * late)
+                        total += values[bit]
+                    return total
+
+                # A newer target with identical coverage dominates an older one.
+                # Even a net-negative choice may be required by rule 4.
+                best = None
+                for after, target in latest.items():
+                    if version(target) <= version(current) or not before & ~after:
+                        continue
+                    gain = cost(before & ~after) - cost(after & ~before)
+                    row = gain, version(target), target
+                    if best is None or row > best:
+                        best = row
+                if best:
+                    candidates.append((-best[0] * dep["criticality"], d, p, best[2]))
+        return [dict(deployment_id=d, package=p, version=v)
+                for _, d, p, v in sorted(candidates)[:slots]]
