@@ -45,13 +45,67 @@ def string(s, pattern=None):
     require(type(s) is str and s and (not pattern or re.fullmatch(pattern, s)))
 
 
-@lru_cache(10000)
-def version(s):
-    return tuple(map(int, s.split(".")))
+ECOSYSTEMS = ("plain", "wren", "heron", "crane")
+SUFFIXES = (".dev", "a", "b", "rc", None, ".post")
+CRANE_ORDER = {c: i for i, c in enumerate("~ ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz.+")}
 
 
-def check_version(s):
-    string(s, rf"{PART}\.{PART}\.{PART}")
+def package(obj):
+    return obj.get("ecosystem", "plain"), obj["package"]
+
+
+def crane_runs(part):
+    runs = []
+    for match in re.finditer(r"([^0-9]*)([0-9]*)", part):
+        letters, digits = match.groups()
+        # The final empty match supplies the sentinel so '~' precedes end.
+        ranks = tuple(CRANE_ORDER[c] for c in letters) + (CRANE_ORDER[" "],)
+        runs.append((ranks, int(digits or 0)))
+    return tuple(runs)
+
+
+@lru_cache(32000)
+def version(eco, text):
+    if eco == "crane":
+        m = re.fullmatch(rf"(?:({PART}):)?([0-9][0-9A-Za-z.+~]*)(?:-([0-9A-Za-z.+~]+))?", text)
+        require(m and not re.search("[0-9]{10}", text))
+        return int(m[1] or 0), crane_runs(m[2]), crane_runs(m[3] or "0")
+    if eco == "heron":
+        m = re.fullmatch(rf"(?:({PART})!)?({PART}(?:\.{PART}){{0,4}})(?:(\.dev|a|b|rc|\.post)({PART}))?", text)
+        require(m)
+        release = tuple(map(int, m[2].split(".")))
+        return int(m[1] or 0), release + (0,) * (5-len(release)), SUFFIXES.index(m[3]), int(m[4] or 0)
+    core, build, metadata = text.partition("+")
+    core, pre, identifiers = core.partition("-")
+    require(re.fullmatch(rf"{PART}\.{PART}\.{PART}", core))
+    numbers = tuple(map(int, core.split(".")))
+    if eco == "plain":
+        require(not build and not pre)
+        return numbers
+    parts = []
+    for present, value in ((build, metadata), (pre, identifiers)):
+        if present:
+            require(all(re.fullmatch("[0-9A-Za-z-]+", item) for item in value.split(".")))
+    if pre:
+        for item in identifiers.split("."):
+            if item.isdigit():
+                require(re.fullmatch(PART, item))
+                parts.append((1, int(item)))
+            else:
+                parts.append((0, item))
+    return numbers, not pre, tuple(parts)
+
+
+def check_version(eco, text):
+    require(eco in ECOSYSTEMS and type(text) is str and 0 < len(text) <= 64)
+    version(eco, text)
+
+
+def package_fields(obj, names):
+    require(type(obj) is dict)
+    fields(obj, names + (" ecosystem" if "ecosystem" in obj else ""))
+    require(package(obj)[0] in ECOSYSTEMS)
+    string(obj["package"], PACKAGE)
 
 
 def settings(obj):
@@ -88,11 +142,6 @@ def reset(obj):
         settings(d)
 
 
-def release(obj):
-    string(obj["package"], PACKAGE)
-    check_version(obj["version"])
-
-
 def validate(op, b):
     integer(b.get("day"))
     if op == "tokens":
@@ -103,13 +152,18 @@ def validate(op, b):
             fields(b, "team_id token day")
             string(b["team_id"], ID)
         string(b["token"])
-    elif op == "releases":
-        fields(b, "package version day")
-        release(b)
+    elif op in ("releases", "yanks"):
+        package_fields(b, "package version day")
+        check_version(package(b)[0], b["version"])
+    elif op == "freezes":
+        fields(b, "deployment_id day from until")
+        string(b["deployment_id"], ID)
+        integer(b["from"], b["day"])
+        integer(b["until"], b["from"])
     elif op == "advisories":
-        fields(b, "advisory_id package ranges severity likelihood day")
+        package_fields(b, "advisory_id package ranges severity likelihood day")
         string(b["advisory_id"], ID)
-        string(b["package"], PACKAGE)
+        eco = package(b)[0]
         integer(b["severity"], 0, 100)
         integer(b["likelihood"], 0, 1000)
         require(type(b["ranges"]) is list and 1 <= len(b["ranges"]) <= 10)
@@ -118,9 +172,9 @@ def validate(op, b):
             lo, hi = r["introduced"], r["fixed"]
             for v in (lo, hi):
                 if v is not None:
-                    check_version(v)
+                    check_version(eco, v)
             if lo and hi:
-                require(version(lo) < version(hi))
+                require(version(eco, lo) < version(eco, hi))
     elif op == "exploited":
         fields(b, "day")
     elif op == "scans":
@@ -128,10 +182,10 @@ def validate(op, b):
         require(type(b["packages"]) is list)
         seen = set()
         for item in b["packages"]:
-            fields(item, "package version")
-            release(item)
-            require(item["package"] not in seen)
-            seen.add(item["package"])
+            package_fields(item, "package version")
+            check_version(package(item)[0], item["version"])
+            require(package(item) not in seen)
+            seen.add(package(item))
     elif op == "changes":
         require(2 <= len(b) and b.keys() <= {"day", "windows", "criticality"})
         settings(b)

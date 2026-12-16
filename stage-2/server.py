@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote
 
 from fleet import Fleet
-from validation import ID, Failure, decode, fields, require, reset, validate
+from validation import ECOSYSTEMS, ID, Failure, decode, fields, require, reset, validate
 
 sys.set_int_max_str_digits(0)
 ROUTES = {
@@ -19,6 +19,8 @@ ROUTES = {
     ("GET", "exposures"): ("team", "ops"),
     ("GET", "summary"): ("ops",),
     ("GET", "advisories"): ("ops",),
+    ("POST", "yanks"): ("feed",),
+    ("POST", "freezes"): ("team", "ops"),
     ("POST", "releases"): ("feed",),
     ("POST", "advisories"): ("feed",),
     ("POST", "exploited"): ("feed",),
@@ -42,7 +44,7 @@ def route(method, path):
             return op, ident
         case ["advisories", ident, "exploited"] if method == "POST":
             return "exploited", ident
-        case [op] if method == "POST" and op in ("releases", "advisories", "plans", "tokens"):
+        case [op] if method == "POST" and op in ("releases", "advisories", "plans", "tokens", "freezes", "yanks"):
             return op, None
         case ["summary" | "exposures" as op] if method == "GET":
             return op, None
@@ -64,7 +66,9 @@ def read(fleet, op, ident, team, query):
         cursor = params["after"][0]
         require(re.fullmatch(f"{ID}/{ID}", cursor))
         after = cursor.split("/")
-    return fleet.exposures(team, dep, after, int(limit))
+    ecosystem = params.get("ecosystem", [None])[0]
+    require(ecosystem is None or ecosystem in ECOSYSTEMS)
+    return fleet.exposures(team, dep, after, int(limit), ecosystem)
 
 
 def project(rows):
@@ -175,17 +179,18 @@ class Service:
         body = decode(data)
         validate(op, body)
         canonical = encode(body)
-        if (role, key) in f.replies:
-            old_path, old_body, status, answer = f.replies[role, key]
+        scope = role if team is None else "team:" + team
+        if (scope, key) in f.replies:
+            old_path, old_body, status, answer = f.replies[scope, key]
             require((path, canonical) == (old_path, old_body), 409, "idempotency_key_reuse")
             return status, answer
         try:
-            status, result = f.mutate(op, ident, body)
+            status, result = f.mutate(op, ident, body, team=team)
         except Failure as error:
             status, result = error.status, error.body
         answer = encode(result)
-        self.save([encode([role, key, path, body, status, result])])
-        f.replies[role, key] = (path, canonical, status, answer)
+        self.save([encode([scope, key, path, body, status, result])])
+        f.replies[scope, key] = (path, canonical, status, answer)
         return status, answer
 
 
