@@ -129,7 +129,7 @@ class Service:
         path, _, query = url.partition("?")
         path = unquote(path)
         if method == "GET" and path == "/health":
-            return 200, b"{}"
+            return 200, encode({"status": "ok"})
         if method == "GET" and path == "/_test/export":
             return 200, encode(self.export())
         if method == "POST" and path == "/_test/import":
