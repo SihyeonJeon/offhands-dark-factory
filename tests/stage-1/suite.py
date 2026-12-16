@@ -400,8 +400,7 @@ def tokens_success_shape(c, o):
     for role in ("feed", "scanner"):
         r = c.post("/tokens", {"role": role, "token": f"fresh-{role}", "day": 12}, OPS)
         expect(r, 200, what=f"rotate {role}")
-        t = r.json.get("token") if isinstance(r.json, dict) else None
-        check(isinstance(t, dict) and t.get("day") == 12 and "token" not in t, f"role token answer: {r!r}")
+        check(r.json == {"token": {"role": role, "day": 12}}, f"role token answer (R36, ledger f377d71): {r!r}")
         check(f"fresh-{role}" not in r.text, "answer must not repeat the token")
 
 
@@ -670,6 +669,7 @@ def scan_replaces_and_orders(c, o):
     w.scan("d1", {"lib9": "1.0.0"}, 5)
     w.scan("d2", [], 5)
     w.scan("d1", [], 6)
+    check(c.get("/deployments/d1", OPS).json["deployment"]["last_scan_day"] == 6, "empty scan sets last_scan_day (R50)")
     w.assert_matches("after replacing scans")
     w.change("d1", 7, criticality=1)
     check(c.get("/deployments/d1", OPS).json["deployment"]["packages"] == [], "change does not alter packages (R1)")
@@ -801,6 +801,10 @@ def exposure_version_change_inside_range(c, o):
     w.scan("d1", {"libz": "3.5.0"}, 5)           # jumps into the other range: still exposed throughout
     e = w.exposures()
     check(len(e) == 1 and e[0]["opened_day"] == 2 and e[0]["version"] == "3.5.0", f"still the same exposure: {e}")
+    w.advisory("A2", "libz", [{"introduced": None, "fixed": "3.6.0"}, {"introduced": "3.0.0", "fixed": "4.0.0"}], sev=10, day=6)
+    e2 = [x for x in w.exposures() if x["advisory_id"] == "A2"]
+    check(len(e2) == 1 and e2[0]["opened_day"] == 6, f"overlapping ranges give one exposure (R60): {e2}")
+    w.assert_matches("overlapping ranges")
     check(set(e[0]) == {"deployment_id", "advisory_id", "package", "version", "opened_day", "fix_by", "exploited", "overdue"},
           f"exposure fields (R55): {sorted(e[0])}")
 
