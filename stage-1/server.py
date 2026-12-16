@@ -54,8 +54,6 @@ def read(fleet, op, ident, team, query):
         return {"deployment": fleet.deps[ident]}
     if op == "advisories":
         return {"advisory": fleet.advisories[ident]}
-    if op == "summary":
-        return fleet.summary()
     params = parse_qs(query, keep_blank_values=True)
     dep = params.get("deployment_id", [None])[0]
     require(dep is None or fleet.visible(dep, team), 404, "not_found")
@@ -92,11 +90,17 @@ class Service:
         self.db.execute("CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY, data BLOB)")
         self.fleet = project(self.rows())
         self.lock = threading.Lock()
+        self.snapshot = None
+        self.totals = None
 
     def rows(self):
         return (row for row, in self.db.execute("SELECT data FROM events ORDER BY seq"))
 
     def save(self, rows, replace=False):
+        # Under the service lock, a journal change invalidates both views,
+        # including a refusal that changes only the retry history.
+        self.snapshot = None
+        self.totals = None
         try:
             with self.db:
                 if replace:
@@ -107,11 +111,17 @@ class Service:
             raise
 
     def export(self):
+        if self.snapshot is not None:
+            return self.snapshot
         packed = zlib.compress(b"\n".join(self.rows()), 1)
-        return {"stage1": base64.b64encode(packed).decode(),
-                "sha256": hashlib.sha256(packed).hexdigest()}
+        self.snapshot = {"stage1": base64.b64encode(packed).decode(),
+                         "sha256": hashlib.sha256(packed).hexdigest()}
+        return self.snapshot
 
     def restore(self, b):
+        # Reimporting the exact current journal is an identity operation.
+        if b == self.snapshot:
+            return
         fields(b, "stage1 sha256")
         require(type(b["stage1"]) is str and type(b["sha256"]) is str)
         try:
@@ -124,6 +134,7 @@ class Service:
             raise Failure(422, "validation_failed") from None
         self.save(rows, replace=True)
         self.fleet = fleet
+        self.snapshot = b
 
     def dispatch(self, method, url, headers, data):
         path, _, query = url.partition("?")
@@ -152,6 +163,10 @@ class Service:
             found = (ident in f.advisories if op in ("advisories", "exploited")
                      else f.visible(ident, team))
             require(found, 404, "not_found")
+        if op == "summary":
+            if self.totals is None:
+                self.totals = encode(f.summary())
+            return 200, self.totals
         if method == "GET":
             return 200, encode(read(f, op, ident, team, query))
 
