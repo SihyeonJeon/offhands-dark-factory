@@ -193,6 +193,9 @@ class Fleet:
             mask ^= delta
             masks[v] = mask
             latest[mask] = v
+        # A clean newest release maximizes gain and wins every tie.
+        if releases and masks[releases[-1]] == 0:
+            latest = {0: releases[-1]}
         return ids, masks, latest
 
     def plan(self, day, slots):
@@ -201,6 +204,7 @@ class Fleet:
         if not slots:
             return []
         choices = {}
+        scores = {}
         candidates = []
         for d, dep in self.deps.items():
             windows = dep["windows"]
@@ -214,6 +218,14 @@ class Fleet:
                 ids, masks, latest = choices[p]
                 current = self.running[d][p]
                 before = masks[current]
+                # Equal exposure deadlines and windows imply equal costs,
+                # independent of deployment criticality (applied below).
+                key = (p, current, gap, tuple(self.open[d][aid][1] for aid in ids
+                                               if aid in self.open[d]))
+                if key in scores:
+                    gain, target = scores[key]
+                    candidates.append((-gain * dep["criticality"], d, p, target))
+                    continue
                 values = {}
 
                 def cost(mask):
@@ -247,6 +259,7 @@ class Fleet:
                     if best is None or row > best:
                         best = row
                 if best:
+                    scores[key] = best[0], best[2]
                     candidates.append((-best[0] * dep["criticality"], d, p, best[2]))
         return [dict(deployment_id=d, package=p, version=v)
                 for _, d, p, v in sorted(candidates)[:slots]]
