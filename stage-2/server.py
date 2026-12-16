@@ -2,6 +2,7 @@ import base64
 import hashlib
 import json
 import os
+from pathlib import Path
 import re
 import sqlite3
 import sys
@@ -14,6 +15,7 @@ from fleet import Fleet
 from validation import ECOSYSTEMS, ID, Failure, decode, fields, require, reset, validate
 
 sys.set_int_max_str_digits(0)
+DASHBOARD = Path(__file__).with_name("dashboard.html").read_bytes()
 ROUTES = {
     ("GET", "deployments"): ("team", "ops"),
     ("GET", "exposures"): ("team", "ops"),
@@ -143,6 +145,8 @@ class Service:
     def dispatch(self, method, url, headers, data):
         path, _, query = url.partition("?")
         path = unquote(path)
+        if method == "GET" and path == "/dashboard":
+            return 200, DASHBOARD
         if method == "GET" and path == "/health":
             return 200, encode({"status": "ok"})
         if method == "GET" and path == "/_test/export":
@@ -212,7 +216,8 @@ class Handler(BaseHTTPRequestHandler):
             status, answer = error.status, encode(error.body)
         self.send_response(status)
         if status != 204:
-            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Type", "text/html; charset=utf-8" if answer is DASHBOARD else "application/json")
+            self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", str(len(answer)))
         self.end_headers()
         self.wfile.write(answer)
