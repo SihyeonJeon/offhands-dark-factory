@@ -29,6 +29,7 @@ class Fleet:
         self.yanked = defaultdict(set)
         self.freezes = defaultdict(list)
         self.advisories = {}
+        self.by_ecosystem = defaultdict(set)
         self.by_package = defaultdict(dict)
         self.open = defaultdict(dict)
         self.running = defaultdict(dict)
@@ -60,12 +61,11 @@ class Fleet:
         for d in sorted(self.deps):
             if (dep and d != dep) or not self.visible(d, team) or d < after[0]:
                 continue
-            ids = sorted(self.open[d])
+            ids = sorted(self.open[d] if not ecosystem else
+                         self.open[d].keys() & self.by_ecosystem[ecosystem])
             start = bisect_right(ids, after[1]) if d == after[0] else 0
             for aid in ids[start:]:
                 a = self.advisories[aid]
-                if ecosystem and ecosystem != a["ecosystem"]:
-                    continue
                 if len(rows) == limit:
                     return dict(exposures=rows, has_more=True)
                 p = package(a)
@@ -127,6 +127,7 @@ class Fleet:
             require(aid not in self.advisories, 409, "already_exists")
             a = dict(b, ecosystem=package(b)[0], published_day=day, exploited_day=None)
             del a["day"]
+            self.by_ecosystem[a["ecosystem"]].add(aid)
             self.advisories[aid] = self.by_package[package(b)][aid] = a
             for d in self.deps:
                 self.reconcile(d, aid, day)
