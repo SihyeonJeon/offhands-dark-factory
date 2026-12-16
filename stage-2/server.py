@@ -1,0 +1,221 @@
+import base64
+import hashlib
+import json
+import os
+import re
+import sqlite3
+import sys
+import threading
+import zlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, unquote
+
+from fleet import Fleet
+from validation import ID, Failure, decode, fields, require, reset, validate
+
+sys.set_int_max_str_digits(0)
+ROUTES = {
+    ("GET", "deployments"): ("team", "ops"),
+    ("GET", "exposures"): ("team", "ops"),
+    ("GET", "summary"): ("ops",),
+    ("GET", "advisories"): ("ops",),
+    ("POST", "releases"): ("feed",),
+    ("POST", "advisories"): ("feed",),
+    ("POST", "exploited"): ("feed",),
+    ("POST", "scans"): ("scanner",),
+    ("POST", "changes"): ("ops",),
+    ("POST", "plans"): ("ops",),
+    ("POST", "tokens"): ("ops",),
+}
+
+
+def encode(obj):
+    return json.dumps(obj, separators=(",", ":"), sort_keys=True).encode()
+
+
+def route(method, path):
+    parts = path.split("/")[1:]
+    match parts:
+        case ["deployments" | "advisories" as op, ident] if method == "GET":
+            return op, ident
+        case ["deployments", ident, "changes" | "scans" as op] if method == "POST":
+            return op, ident
+        case ["advisories", ident, "exploited"] if method == "POST":
+            return "exploited", ident
+        case [op] if method == "POST" and op in ("releases", "advisories", "plans", "tokens"):
+            return op, None
+        case ["summary" | "exposures" as op] if method == "GET":
+            return op, None
+    raise Failure(404, "not_found")
+
+
+def read(fleet, op, ident, team, query):
+    if op == "deployments":
+        return {"deployment": fleet.deps[ident]}
+    if op == "advisories":
+        return {"advisory": fleet.advisories[ident]}
+    params = parse_qs(query, keep_blank_values=True)
+    dep = params.get("deployment_id", [None])[0]
+    require(dep is None or fleet.visible(dep, team), 404, "not_found")
+    limit = params.get("limit", ["100"])[0]
+    require(re.fullmatch("[0-9]+", limit) and 1 <= int(limit) <= 500)
+    after = ("", "")
+    if "after" in params:
+        cursor = params["after"][0]
+        require(re.fullmatch(f"{ID}/{ID}", cursor))
+        after = cursor.split("/")
+    return fleet.exposures(team, dep, after, int(limit))
+
+
+def project(rows):
+    fleet = Fleet()
+    for row in rows:
+        event = json.loads(row)
+        if len(event) == 1:
+            fleet = Fleet(event[0])
+            continue
+        role, key, path, body, status, answer = event
+        op, ident = route("POST", path)
+        if status < 300:
+            fleet.mutate(op, ident, body, restoring=True)
+        fleet.replies[role, key] = (path, encode(body), status, encode(answer))
+    return fleet
+
+
+class Service:
+    def __init__(self):
+        self.db = sqlite3.connect(os.getenv("DB", "fleet.db"), check_same_thread=False)
+        self.db.execute("PRAGMA journal_mode=WAL")
+        self.db.execute("PRAGMA synchronous=FULL")
+        self.db.execute("CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY, data BLOB)")
+        self.fleet = project(self.rows())
+        self.lock = threading.Lock()
+        self.snapshot = None
+        self.totals = None
+
+    def rows(self):
+        return (row for row, in self.db.execute("SELECT data FROM events ORDER BY seq"))
+
+    def save(self, rows, replace=False):
+        # Under the service lock, a journal change invalidates both views,
+        # including a refusal that changes only the retry history.
+        self.snapshot = None
+        self.totals = None
+        try:
+            with self.db:
+                if replace:
+                    self.db.execute("DELETE FROM events")
+                self.db.executemany("INSERT INTO events(data) VALUES(?)", ((r,) for r in rows))
+        except sqlite3.Error:
+            self.fleet = project(self.rows())
+            raise
+
+    def export(self):
+        if self.snapshot is not None:
+            return self.snapshot
+        packed = zlib.compress(b"\n".join(self.rows()), 1)
+        self.snapshot = {"stage1": base64.b64encode(packed).decode(),
+                         "sha256": hashlib.sha256(packed).hexdigest()}
+        return self.snapshot
+
+    def restore(self, b):
+        # Reimporting the exact current journal is an identity operation.
+        if b == self.snapshot:
+            return
+        fields(b, "stage1 sha256")
+        require(type(b["stage1"]) is str and type(b["sha256"]) is str)
+        try:
+            packed = base64.b64decode(b["stage1"], validate=True)
+            require(base64.b64encode(packed).decode() == b["stage1"])
+            require(hashlib.sha256(packed).hexdigest() == b["sha256"])
+            rows = zlib.decompress(packed).splitlines()
+            fleet = project(rows)
+        except (ValueError, TypeError, KeyError, IndexError, zlib.error, Failure, RecursionError):
+            raise Failure(422, "validation_failed") from None
+        self.save(rows, replace=True)
+        self.fleet = fleet
+        self.snapshot = b
+
+    def dispatch(self, method, url, headers, data):
+        path, _, query = url.partition("?")
+        path = unquote(path)
+        if method == "GET" and path == "/health":
+            return 200, encode({"status": "ok"})
+        if method == "GET" and path == "/_test/export":
+            return 200, encode(self.export())
+        if method == "POST" and path == "/_test/import":
+            self.restore(decode(data))
+            return 204, b""
+        if method == "POST" and path == "/_test/reset":
+            body = decode(data)
+            reset(body)
+            self.save([encode([body])], replace=True)
+            self.fleet = Fleet(body)
+            return 204, b""
+
+        f = self.fleet
+        scheme, _, token = headers.get("Authorization", "").partition(" ")
+        require(scheme.lower() == "bearer" and token in f.callers, 401, "unauthenticated")
+        role, team = f.callers[token]
+        op, ident = route(method, path)
+        require(role in ROUTES[method, op], 403, "forbidden")
+        if ident is not None:
+            found = (ident in f.advisories if op in ("advisories", "exploited")
+                     else f.visible(ident, team))
+            require(found, 404, "not_found")
+        if op == "summary":
+            if self.totals is None:
+                self.totals = encode(f.summary())
+            return 200, self.totals
+        if method == "GET":
+            return 200, encode(read(f, op, ident, team, query))
+
+        key = headers.get("Idempotency-Key", "")
+        require(1 <= len(key) <= 200)
+        body = decode(data)
+        validate(op, body)
+        canonical = encode(body)
+        if (role, key) in f.replies:
+            old_path, old_body, status, answer = f.replies[role, key]
+            require((path, canonical) == (old_path, old_body), 409, "idempotency_key_reuse")
+            return status, answer
+        try:
+            status, result = f.mutate(op, ident, body)
+        except Failure as error:
+            status, result = error.status, error.body
+        answer = encode(result)
+        self.save([encode([role, key, path, body, status, result])])
+        f.replies[role, key] = (path, canonical, status, answer)
+        return status, answer
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    disable_nagle_algorithm = True
+
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        try:
+            length = self.headers.get("Content-Length", "0")
+            require(re.fullmatch("[0-9]+", length))
+            data = self.rfile.read(int(length))
+            with service.lock:
+                status, answer = service.dispatch(self.command, self.path, self.headers, data)
+        except Failure as error:
+            status, answer = error.status, encode(error.body)
+        self.send_response(status)
+        if status != 204:
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(answer)))
+        self.end_headers()
+        self.wfile.write(answer)
+
+    do_POST = do_GET
+
+
+if __name__ == "__main__":
+    service = Service()
+    ThreadingHTTPServer.request_queue_size = 128
+    ThreadingHTTPServer(("0.0.0.0", int(os.getenv("PORT", "8080"))), Handler).serve_forever()
