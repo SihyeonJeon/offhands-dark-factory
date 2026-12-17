@@ -878,6 +878,26 @@ def late_scans_and_known_reads_at_full_volume(c, o):
         print(f"      R331: 50 concurrent distinct-day summaries after late scans/changes: slowest {slow[:3]}")
         if slow[0][0] >= 1.0:          # asserted at the end so the restart measurements below still run
             hist_fail.append(f"{sum(1 for x in slow if x[0] > 1.0)} of 50 distinct-day summaries over 1 s (R331/R12): {slow[:4]}")
+    # second burst shape: flags, acceptances and amendments on day 180, then 50 identical concurrent known reads
+    page = c.get("/exposures?limit=500", OPS).json["exposures"]
+    pairs = sorted({(x["deployment_id"], x["advisory_id"]) for x in page})[:50]
+    with cf.ThreadPoolExecutor(16) as ex:
+        rs = list(ex.map(lambda pr: c.post("/acceptances", {"deployment_id": pr[0], "advisory_id": pr[1], "until": 190,
+                                                            "day": 180}, OPS), pairs))
+    check(all(r.status == 201 for r in rs), f"acceptances on day 180: {[r.status for r in rs if r.status != 201][:5]}")
+    flagged = [x["advisory_id"] for x in c.get("/exposures?limit=500", OPS).json["exposures"] if not x["exploited"]]
+    for aid in sorted(set(flagged))[:10]:
+        r = c.post(f"/advisories/{aid}/exploited", {"day": 180, "since": 170}, FEED)
+        check(r.status in (200, 409), f"exploit {aid}: {r!r}")
+    for i in range(5, 600, 60):
+        c.post(f"/advisories/V{i:03d}/amendments", {"day": 180, "severity": (i * 11) % 101}, FEED)
+    rs = parallel(50, lambda i: c.get("/summary?as_of=170&known=179" if i % 2 else "/summary?as_of=170&known=180", OPS))
+    check(all(r.status == 200 for r in rs), "known summaries")
+    mx = max(r.elapsed for r in rs)
+    print(f"      R331: 50 concurrent identical as_of=170 known=179/180 summaries after flags/acceptances/amendments: slowest {mx:.3f}s")
+    if mx >= 1.0:
+        hist_fail.append(f"50 concurrent as_of=170&known summaries slowest {mx:.3f}s (R331/R12)")
+    hist["k179"] = rs[1].json
     if not o.restart_cmd:
         check(not hist_fail, "; ".join(hist_fail))
         return
@@ -897,7 +917,7 @@ def late_scans_and_known_reads_at_full_volume(c, o):
     print(f"      D13/R11: healthy {(_t.monotonic() - t0):.2f}s after SIGKILL at full volume")
     after = [c.get(q, OPS) for q in probe]
     check([r.json for r in after] == before, "full-volume state survives SIGKILL (D13/R13)")
-    cold = {d: c.get(f"/summary?as_of={d}", OPS).json for d in hist}
+    cold = {d: c.get(f"/summary?as_of={d}" if d != "k179" else "/summary?as_of=170&known=179", OPS).json for d in hist}
     bad = [d for d in hist if cold[d] != hist[d]]
     check(not bad, f"summaries read under load after late scans differ from cold reads after restart (R301-R331 caching): days {bad[:6]}")
     check(max(r.elapsed for r in after) < 1.0, f"first reads after restart over 1 s (R12): {[round(r.elapsed, 3) for r in after]}")
