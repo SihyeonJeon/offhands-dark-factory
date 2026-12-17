@@ -873,6 +873,7 @@ def late_scans_and_known_reads_at_full_volume(c, o):
         days = list(range(rnd_i, 180, 180 // 50))[:50]
         rs = parallel(50, lambda i: c.get(f"/summary?as_of={days[i]}", OPS))
         check(all(r.status == 200 for r in rs), "historical summaries")
+        hist = {d: r.json for r, d in zip(rs, days)}           # compared cold after the restart (cache correctness)
         slow = sorted(((round(r.elapsed, 3), d) for r, d in zip(rs, days)), reverse=True)
         print(f"      R331: 50 concurrent distinct-day summaries after late scans/changes: slowest {slow[:3]}")
         if slow[0][0] >= 1.0:          # asserted at the end so the restart measurements below still run
@@ -896,6 +897,9 @@ def late_scans_and_known_reads_at_full_volume(c, o):
     print(f"      D13/R11: healthy {(_t.monotonic() - t0):.2f}s after SIGKILL at full volume")
     after = [c.get(q, OPS) for q in probe]
     check([r.json for r in after] == before, "full-volume state survives SIGKILL (D13/R13)")
+    cold = {d: c.get(f"/summary?as_of={d}", OPS).json for d in hist}
+    bad = [d for d in hist if cold[d] != hist[d]]
+    check(not bad, f"summaries read under load after late scans differ from cold reads after restart (R301-R331 caching): days {bad[:6]}")
     check(max(r.elapsed for r in after) < 1.0, f"first reads after restart over 1 s (R12): {[round(r.elapsed, 3) for r in after]}")
     rs = parallel(50, lambda i: c.get(queries[i], OPS))
     check(all(r.status == 200 for r in rs) and max(r.elapsed for r in rs) < 1.0,
