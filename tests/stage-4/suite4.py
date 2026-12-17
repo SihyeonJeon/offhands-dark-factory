@@ -861,7 +861,24 @@ def late_scans_and_known_reads_at_full_volume(c, o):
     slow = sorted((round(r.elapsed, 3), q) for r, q in zip(rs, queries) if r.elapsed > 1.0)
     check(not slow and max(worst) < 1.0, f"over 1 s at full volume (R331): reads {slow[:4]}, writes max {max(worst):.3f}")
     print(f"      R331: 50 concurrent as_of/known reads slowest {max(r.elapsed for r in rs):.3f}s; writes/plan max {max(worst):.3f}s")
+    # R331/R12 history after invalidation: late scans and criticality changes on the last day, then 50 concurrent
+    # summaries for 50 different past days (each must be answered under 1 s even when no history is cached).
+    hist_fail = []
+    for rnd_i in range(2):
+        with cf.ThreadPoolExecutor(16) as ex:
+            rs = list(ex.map(lambda i: scan(i, 180 - 1 - i % 13), range(rnd_i, 300, 6)))
+            rs += list(ex.map(lambda i: c.post(f"/deployments/dep{i:03d}/changes",
+                                               {"day": 180, "criticality": 1 + (i + rnd_i) % 5}, OPS), range(rnd_i, 240, 3)))
+        check(all(r.status == 200 for r in rs), f"late scans and changes on day 180: {[r.status for r in rs if r.status != 200][:5]}")
+        days = list(range(rnd_i, 180, 180 // 50))[:50]
+        rs = parallel(50, lambda i: c.get(f"/summary?as_of={days[i]}", OPS))
+        check(all(r.status == 200 for r in rs), "historical summaries")
+        slow = sorted(((round(r.elapsed, 3), d) for r, d in zip(rs, days)), reverse=True)
+        print(f"      R331: 50 concurrent distinct-day summaries after late scans/changes: slowest {slow[:3]}")
+        if slow[0][0] >= 1.0:          # asserted at the end so the restart measurements below still run
+            hist_fail.append(f"{sum(1 for x in slow if x[0] > 1.0)} of 50 distinct-day summaries over 1 s (R331/R12): {slow[:4]}")
     if not o.restart_cmd:
+        check(not hist_fail, "; ".join(hist_fail))
         return
     # D13/R11/R12 at full volume: SIGKILL after the whole quarter (no ordinary checkpoint may have run), then
     # healthy within 60 s, the same answers, reads under 1 s, export/import/reset under 10 s.
@@ -897,6 +914,7 @@ def late_scans_and_known_reads_at_full_volume(c, o):
     check(e.elapsed < 10 and t_imp < 10 and t_reset < 10, f"export {e.elapsed:.2f}s import {t_imp:.2f}s reset {t_reset:.2f}s (R12: 10 s)")
     print(f"      R12: export {e.elapsed:.2f}s, import {t_imp:.2f}s, reset {t_reset:.2f}s after restart; reads after restart max "
           f"{max(r.elapsed for r in rs):.3f}s; first reads {[round(r.elapsed, 3) for r in after]}")
+    check(not hist_fail, "; ".join(hist_fail))
 
 
 # ================================================================ runner
