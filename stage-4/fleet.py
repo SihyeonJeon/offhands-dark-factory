@@ -253,9 +253,20 @@ class Fleet(History):
                 before = masks[current]
                 if not before:
                     continue
+                # An acceptance belongs to the pair even if this move
+                # would reopen it. Exclude both saved and newly incurred
+                # accepted risk when valuing the target.
+                accepted = 0
+                if self.accepted[d]:
+                    for index, aid in enumerate(ids):
+                        if self.until(d, aid, day) is not None:
+                            accepted |= 1 << index
+                    before &= ~accepted
+                    if not before:
+                        continue
                 # Equal exposure deadlines and windows imply equal costs,
                 # independent of deployment criticality (applied below).
-                key = (p, current, gap, tuple(self.open[d][aid][1] for aid in ids
+                key = (p, current, gap, accepted, tuple(self.open[d][aid][1] for aid in ids
                                                if aid in self.open[d]))
                 if key in scores:
                     gain, target = scores[key]
@@ -287,6 +298,7 @@ class Fleet(History):
                 # Even a net-negative choice may be required by rule 4.
                 best = None
                 for after, target in latest.items():
+                    after &= ~accepted
                     if target <= current or not before & ~after:
                         continue
                     gain = cost(before & ~after) - cost(after & ~before)
