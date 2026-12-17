@@ -369,8 +369,9 @@ def known_validation(c, o):
 
 @test("R319", "D12", "R313", "R314")
 def known_equals_what_was_read_then(c, o):
-    """At the end of every day, reads of every earlier day are captured; later, the same reads with known=that
-    day must return exactly what was read then, while plain as_of shows what is known now."""
+    """Just before the first request with a day above the highest accepted day k, reads of every day d <= k are
+    captured; later, the same reads with known=k must return exactly those (late scans dated <= k that were
+    accepted before that request belong to the prefix, R319), while plain as_of shows what is known now."""
     rnd = random.Random(o.seed + 404)
     deps = [{"deployment_id": f"dep{i}", "team_id": f"t{i % 2 + 1}", "criticality": rnd.randint(1, 5),
              "windows": [0, 1, 2, 3, 4, 5, 6]} for i in range(5)]
@@ -378,6 +379,13 @@ def known_equals_what_was_read_then(c, o):
     for p in ("pa", "pb", "pc"):
         w.releases(p, ["1.0.0", "1.1.0", "2.0.0"])
     seen = {}
+
+    def pre(dd):
+        """Call before a request dated dd: when it raises the highest day k, the prefix for known=k is complete."""
+        k = w.m.day
+        if dd > k:
+            for d in range(0, k + 1):
+                seen[(d, k)] = (s1.all_exposures(c, OPS, as_of=d), c.get(f"/summary?as_of={d}", OPS).json)
     nadv = 0
     for day in range(1, 19):
         for _ in range(rnd.randint(1, 5)):
@@ -387,9 +395,11 @@ def known_equals_what_was_read_then(c, o):
                 sd = max(0, day - rnd.choice([0, 0, 1, 3, 9, 14]))
                 if sd < w.m.day - 14:
                     sd = day
+                pre(sd)
                 w.scan(dep, [(None, p, rnd.choice(["1.0.0", "1.1.0", "2.0.0"])) for p in rnd.sample(["pa", "pb", "pc"], 2)], sd)
             elif k < 0.55:
                 nadv += 1
+                pre(day)
                 adv(w, f"V{nadv}", rnd.choice(["pa", "pb", "pc"]), [{"introduced": None, "fixed": rnd.choice(["1.1.0", "2.0.0"])}],
                     sev=rnd.choice([20, 50, 80, 95]), day=day)
             elif k < 0.65 and nadv:
@@ -397,35 +407,39 @@ def known_equals_what_was_read_then(c, o):
                 if w.m.advisory_state(aid) == "live":
                     sev = rnd.choice([10, 75, 99]) if rnd.random() < 0.6 else None
                     rg = [{"introduced": None, "fixed": rnd.choice(["1.1.0", "2.0.0"])}] if sev is None or rnd.random() < 0.5 else None
+                    pre(day)
                     w.amend(aid, day, severity=sev, ranges=rg)
             elif k < 0.70 and nadv:
                 aid = f"V{rnd.randint(1, nadv)}"
-                st = w.m.advisory_state(aid)
                 pub = [e["day"] for e in w.m.log if e["kind"] == "publish" and e["aid"] == aid][0]
                 done = any(e["kind"] == "exploit" and e["aid"] == aid for e in w.m.log)
-                if st == "live" and not done:
+                if w.m.advisory_state(aid) == "live" and not done:
+                    pre(day)
                     w.exploit(aid, day, since=rnd.randint(pub, day))
             elif k < 0.80:
                 opn = sorted(w.m.compute()["exp"])
                 if opn:
                     dp, aid = rnd.choice(opn)
+                    pre(day)
                     w.accept(dp, aid, day + rnd.randint(0, 6), day)
             elif k < 0.85 and nadv:
                 aid = f"V{rnd.randint(1, nadv)}"
                 if w.m.advisory_state(aid) == "live" and rnd.random() < 0.3:
+                    pre(day)
                     w.withdraw(aid, day)
             elif k < 0.92:
+                pre(day)
                 w.change(dep, day, criticality=rnd.randint(1, 5))
             else:
                 if day not in w.m.plans:
+                    pre(day)
                     w.carry_out(w.plan(day, rnd.choice([1, 2, 4])), day)
-        if w.m.day == day:
-            for d in range(0, day + 1):
-                seen[(d, day)] = (s1.all_exposures(c, OPS, as_of=d), c.get(f"/summary?as_of={d}", OPS).json)
+    pre(w.m.day + 1)
+    check(len(seen) > 30, f"enough captured prefixes: {len(seen)}")
     for (d, k), (ex, sm) in sorted(seen.items()):
         got = s1.all_exposures(c, OPS, as_of=d, known=k)
-        check(got == ex, f"as_of={d}&known={k} must equal the as_of={d} read made at the end of day {k} (R319/D12):\n"
-                         f" then {ex}\n now  {got}")
+        check(got == ex, f"as_of={d}&known={k} must equal the as_of={d} read made before the first request dated after {k}"
+                         f" (R319/D12):\n then {ex}\n now  {got}")
         r = c.get(f"/summary?as_of={d}&known={k}", OPS).json
         check(r == sm, f"summary as_of={d}&known={k}: {r} vs then {sm} (R319)")
     w.all_matches(f"known walk seed {o.seed}")
