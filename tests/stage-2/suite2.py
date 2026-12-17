@@ -141,9 +141,8 @@ class W2:
                   f"upgrade fields (R103): {u}")
         errs = self.m.check_plan(day, slots, p["upgrades"])
         check(not errs, f"plan day {day} slots {slots} breaks S2 rule 3/4 (R117-R119/R123/R127): {errs}\n plan={p['upgrades']}")
-        for u in p["upgrades"]:
-            rel = self.m.released_as(u["ecosystem"], u["package"], u["version"])
-            check(u["version"] == rel, f"upgrade names the release as released (R110/R140): {u} vs released {rel!r}")
+        # R110 (ledger 7fcf415): a non-baseline plan may name any spelling of a released version; check_plan
+        # already requires the same version to be released and not yanked.
         self.m.plans[day] = p
         self.m.advance(day)
         return r
