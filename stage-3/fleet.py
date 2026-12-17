@@ -1,5 +1,6 @@
 import os
 from history import History
+from planning import Plan
 from collections import defaultdict
 from bisect import bisect_left, bisect_right
 
@@ -185,37 +186,6 @@ class Fleet(History):
         return dict(deployment_id=d, ecosystem=p[0], package=p[1],
                     version=self.versions[p][order])
 
-    def starting_policy(self, day, slots):
-        if not slots:
-            return []
-        ranked = []
-        for d, dep in self.deps.items():
-            if self.eligible(d, day):
-                for aid, (_, due) in self.open[d].items():
-                    risk = dep["criticality"] * weight(self.advisories[aid], due, day)
-                    ranked.append((-risk, d, aid))
-        available = {p: sorted(versions.keys() - self.yanked[p])
-                     for p, versions in self.versions.items()}
-        used = set()
-        done = set()
-        upgrades = []
-        for _, d, aid in sorted(ranked):
-            a = self.advisories[aid]
-            p = package(a)
-            if (d, p) in done:
-                continue
-            current = version(p[0], self.running[d][p])
-            for target in available[p]:
-                slot = (p, target, d if p[0] == "plain" else None)
-                if len(used) == slots and slot not in used:
-                    continue
-                if target > current and not affected(target, a):
-                    upgrades.append(self.upgrade(d, p, target))
-                    done.add((d, p))
-                    used.add(slot)
-                    break
-        return upgrades
-
     def choices(self, package):
         # A bit per advisory. Union its intervals before recording where
         # each bit turns on or off, even if the intervals overlap.
@@ -248,8 +218,7 @@ class Fleet(History):
         return ids, masks, latest
 
     def plan(self, day, slots):
-        if os.getenv("POLICY") == "baseline":
-            return self.starting_policy(day, slots)
+        return Plan(self, day, slots).baseline()
         if not slots:
             return []
         choices = {}
