@@ -4,7 +4,7 @@ These are independent black-box tests, written from `spec/stage-4.md`, the stage
 
 | File | What |
 |---|---|
-| `suite4.py` | 23 stage-4 tests tagged R301–R331 and D9–D13. `--stage3-tests`, `--stage2-tests` and `--stage1-tests` run the earlier suites against the stage-4 service. Before those comparisons, `NormClient4` removes the null fields stage 4 adds (`amended_day`, `withdrawn_day`, `accepted_until`). For the stage-1 and stage-2 runs it also removes the stage-3 fields. |
+| `suite4.py` | 24 stage-4 tests tagged R301–R331 and D9–D14. `--stage3-tests`, `--stage2-tests` and `--stage1-tests` run the earlier suites against the stage-4 service. Before those comparisons, `NormClient4` removes the null fields stage 4 adds (`amended_day`, `withdrawn_day`, `accepted_until`). For the stage-1 and stage-2 runs it also removes the stage-3 fields. |
 | `model4.py` | The reference model. It keeps the log of accepted requests and replays it by moment (day, then acceptance order) for every read: "now", `as_of`, and `known` prefixes cut at the first 200/201 request with a later day. It reuses model3 for rules 3 and 4 and the starting policy on the "now" state, leaving out exposures accepted on the plan's day. |
 | `score4.py` | Plays `world_4.make_quarter(seed, profile=p)` for all four profiles, then runs `world_4.audit`. It does this for a POLICY=baseline build and one or more candidate builds, and prints each loss and `held.quarter_score`. |
 
@@ -56,5 +56,7 @@ A test whose service or command is missing is reported as SKIP, never as PASS.
 | R329 | stage4_roundtrip |
 | R330 | baseline_policy_matches_model (plans of a POLICY=baseline build compared with model4's policy, acceptances included) |
 | R331 | late_scans_and_known_reads_at_full_volume (500 late scans, amendments, 50 concurrent as_of/known reads, plan with 1000 slots; twice: late scans and 80 criticality changes on day 180, then 50 concurrent summaries for 50 different past days, each under 1 s; with `--restart-cmd`, then SIGKILL at full volume: healthy within 60 s (R11), same answers, reads after restart under 1 s, export/import/reset under 10 s), score4.py |
+| D14 | late_scans_and_known_reads_at_full_volume: every 50-concurrent late-quarter read burst under 0.8 s (writes under 1 s, R331); healthy within 60 s after SIGKILL with the full-quarter WAL |
+| R313/R319 caching | warm_history_corrected_by_every_mutation_kind (every as_of and several known days re-read after each of 13 writes of every kind) |
 | D11 | import_stage2_export_floors, import_stage1_export_floors |
 | D13 | sigkill_keeps_every_stage4_answer (needs `--restart-cmd` that SIGKILLs: 40 concurrent acceptances, an amendment, a withdrawal, a late scan, an exploit with since and a final write acknowledged just before the kill; after restart, the model matches now/as_of/known and every key replays its first answer); stage-1 sigkill_restart_keeps_every_answer via `--stage1-tests` |

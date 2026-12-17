@@ -36,6 +36,7 @@ check, expect, Fail, Skip, parallel = s1.check, s1.expect, s1.Fail, s1.Skip, s1.
 FEED, SCAN, OPS, T1, T2 = s1.FEED, s1.SCAN, s1.OPS, s1.T1, s1.T2
 base_reset, rq, check_dep = s1.base_reset, s3.rq, s2.check_dep
 OPEN = [{"introduced": None, "fixed": None}]
+READ_LIMIT = 0.8      # D14 (ledger 6ae95a2): late-quarter reads at 50 concurrent stay under 0.8 s
 
 TESTS = []
 
@@ -531,6 +532,38 @@ def accepted_exposures_weigh_zero(c, o):
     w.all_matches("accepted")
 
 
+@test("R313", "R319", "R311", "R310", "R312", "R302", "R306", "R322", "R323", "D12")
+def warm_history_corrected_by_every_mutation_kind(c, o):
+    """Past answers read (and possibly cached) before a mutation must reflect it afterwards: after every kind of
+    write, every as_of day and several known days are compared with the model (cache invalidation, R313/R319)."""
+    w = W4(c)
+    w.releases("libz", ["1.0.0", "2.0.0", "3.0.0"])
+    for d in ("d1", "d2", "d3"):
+        w.scan(d, [(None, "libz", "1.0.0")], 0)
+    adv(w, "A", ranges=[{"introduced": None, "fixed": "2.0.0"}], sev=60, day=1)
+    adv(w, "B", ranges=[{"introduced": None, "fixed": "3.0.0"}], sev=30, day=1)
+    w.release("x", "1.0.0", day=10)
+    w.all_matches("warm")
+    steps = [
+        ("late scan closes A on d1 from day 3", lambda: w.scan("d1", [(None, "libz", "2.0.0")], 3)),
+        ("late scan d2 day 5", lambda: w.scan("d2", [(None, "libz", "2.0.0")], 5)),
+        ("earlier late scan d2 day 4 (split)", lambda: w.scan("d2", [(None, "libz", "1.0.0")], 4)),
+        ("same-day late scan d2 day 4 again", lambda: w.scan("d2", [(None, "libz", "3.0.0")], 4)),
+        ("amend A severity", lambda: w.amend("A", 10, severity=90)),
+        ("amend B ranges", lambda: w.amend("B", 10, ranges=[{"introduced": None, "fixed": "2.0.0"}])),
+        ("exploit A since 4", lambda: w.exploit("A", 10, since=4)),
+        ("accept d3/A", lambda: w.accept("d3", "A", 14, 10)),
+        ("change d3 criticality", lambda: w.change("d3", 10, criticality=1)),
+        ("withdraw B", lambda: w.withdraw("B", 11)),
+        ("late scan d3 day 1", lambda: w.scan("d3", [(None, "libz", "2.0.0")], 1)),
+        ("on-time scan reopens d1", lambda: w.scan("d1", [(None, "libz", "1.0.0")], 12)),
+        ("late scan after reopen, day 11", lambda: w.scan("d1", [(None, "libz", "2.0.0")], 11)),
+    ]
+    for what, f in steps:
+        f()
+        w.all_matches(f"after {what}")
+
+
 @test("R322", "R311", "R313")
 def acceptance_covers_reopened_exposure_in_span(c, o):
     w = W4(c)
@@ -813,7 +846,7 @@ def baseline_policy_matches_model(c, o):
 
 
 # ================================================================ volume
-@test("R331", "R12", "R219", "R11", "R13", "D13", slow=True)
+@test("R331", "R12", "R219", "R11", "R13", "D13", "D14", slow=True)
 def late_scans_and_known_reads_at_full_volume(c, o):
     rnd = random.Random(13)
     teams = [{"team_id": f"team{i:02d}", "token": f"tok-v4-{i}"} for i in range(20)]
@@ -858,8 +891,8 @@ def late_scans_and_known_reads_at_full_volume(c, o):
                         f"/exposures?limit=500&as_of={d}", f"/deployments/dep{i:03d}?as_of={d}"][i % 4])
     rs = parallel(50, lambda i: c.get(queries[i], OPS))
     check(all(r.status == 200 for r in rs), f"reads: {[r.status for r in rs if r.status != 200][:5]}")
-    slow = sorted((round(r.elapsed, 3), q) for r, q in zip(rs, queries) if r.elapsed > 1.0)
-    check(not slow and max(worst) < 1.0, f"over 1 s at full volume (R331): reads {slow[:4]}, writes max {max(worst):.3f}")
+    slow = sorted((round(r.elapsed, 3), q) for r, q in zip(rs, queries) if r.elapsed > READ_LIMIT)
+    check(not slow and max(worst) < 1.0, f"at full volume: reads over {READ_LIMIT}s (D14) {slow[:4]}, writes max {max(worst):.3f} (R331: 1 s)")
     print(f"      R331: 50 concurrent as_of/known reads slowest {max(r.elapsed for r in rs):.3f}s; writes/plan max {max(worst):.3f}s")
     # R331/R12 history after invalidation: late scans and criticality changes on the last day, then 50 concurrent
     # summaries for 50 different past days (each must be answered under 1 s even when no history is cached).
@@ -876,8 +909,8 @@ def late_scans_and_known_reads_at_full_volume(c, o):
         hist = {d: r.json for r, d in zip(rs, days)}           # compared cold after the restart (cache correctness)
         slow = sorted(((round(r.elapsed, 3), d) for r, d in zip(rs, days)), reverse=True)
         print(f"      R331: 50 concurrent distinct-day summaries after late scans/changes: slowest {slow[:3]}")
-        if slow[0][0] >= 1.0:          # asserted at the end so the restart measurements below still run
-            hist_fail.append(f"{sum(1 for x in slow if x[0] > 1.0)} of 50 distinct-day summaries over 1 s (R331/R12): {slow[:4]}")
+        if slow[0][0] >= READ_LIMIT:   # asserted at the end so the restart measurements below still run
+            hist_fail.append(f"{sum(1 for x in slow if x[0] > READ_LIMIT)} of 50 distinct-day summaries over {READ_LIMIT}s (D14; R331 1 s): {slow[:4]}")
     # second burst shape: flags, acceptances and amendments on day 180, then 50 identical concurrent known reads
     page = c.get("/exposures?limit=500", OPS).json["exposures"]
     pairs = sorted({(x["deployment_id"], x["advisory_id"]) for x in page})[:50]
@@ -895,8 +928,8 @@ def late_scans_and_known_reads_at_full_volume(c, o):
     check(all(r.status == 200 for r in rs), "known summaries")
     mx = max(r.elapsed for r in rs)
     print(f"      R331: 50 concurrent identical as_of=170 known=179/180 summaries after flags/acceptances/amendments: slowest {mx:.3f}s")
-    if mx >= 1.0:
-        hist_fail.append(f"50 concurrent as_of=170&known summaries slowest {mx:.3f}s (R331/R12)")
+    if mx >= READ_LIMIT:
+        hist_fail.append(f"50 concurrent as_of=170&known summaries slowest {mx:.3f}s (D14 {READ_LIMIT}s; R331 1 s)")
     hist["k179"] = rs[1].json
     if not o.restart_cmd:
         check(not hist_fail, "; ".join(hist_fail))
@@ -922,8 +955,8 @@ def late_scans_and_known_reads_at_full_volume(c, o):
     check(not bad, f"summaries read under load after late scans differ from cold reads after restart (R301-R331 caching): days {bad[:6]}")
     check(max(r.elapsed for r in after) < 1.0, f"first reads after restart over 1 s (R12): {[round(r.elapsed, 3) for r in after]}")
     rs = parallel(50, lambda i: c.get(queries[i], OPS))
-    check(all(r.status == 200 for r in rs) and max(r.elapsed for r in rs) < 1.0,
-          f"50 concurrent reads after restart (R331): max {max(r.elapsed for r in rs):.3f}s")
+    check(all(r.status == 200 for r in rs) and max(r.elapsed for r in rs) < READ_LIMIT,
+          f"50 concurrent reads after restart (D14 {READ_LIMIT}s): max {max(r.elapsed for r in rs):.3f}s")
     e = c.get("/_test/export")
     expect(e, 200)
     wal("before import")
@@ -999,7 +1032,7 @@ def main():
         for t in TESTS:
             for r in t["reqs"]:
                 cov.setdefault(r, []).append(t["name"])
-        for r in [f"R{n}" for n in range(301, 332)] + ["D9", "D10", "D11", "D12", "D13"]:
+        for r in [f"R{n}" for n in range(301, 332)] + ["D9", "D10", "D11", "D12", "D13", "D14"]:
             print(f"{r:5s} {', '.join(cov.get(r, [])) or '-- ' + NOTES.get(r, 'NOT COVERED')}")
         return 0
     sel = lambda ts: [t for t in ts if (not o.k or any(k in t["name"] or k in t["reqs"] for k in o.k))
