@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Exposure · Fleet overview</title>
+<style>
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+:root{--ink:#142334;--muted:#57697b;--border:#d9e2e8;--teal:#006958;--mint:#71f1c2}
+body{margin:0;background:#f3f6f8;color:var(--ink);font:15px/1.5 system-ui,sans-serif}
+header{background:#102231;color:white}
+.wrap{width:min(1160px,92%);margin:auto}
+header .wrap,.group,.title,.tools,.status{display:flex;align-items:center;gap:12px}
+header .wrap,.title,.tools{justify-content:space-between}
+header .wrap{min-height:72px}
+.brand{font-size:22px;font-weight:720;letter-spacing:-.8px}
+.tag{font-size:12px;letter-spacing:1.8px;text-transform:uppercase;font-weight:650;color:var(--teal)}
+header .tag{color:#bcd0d9;border-left:1px solid #466070;padding-left:18px;margin-left:6px}
+button,input,select{font:inherit;border:1px solid #bccbd4;border-radius:8px;padding:11px 14px;background:white;color:inherit}
+button,select{cursor:pointer}
+button{font-weight:620}
+button:hover,select:hover{border-color:var(--teal);background:#f1fafa}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #29bba1;outline-offset:3px}
+.primary{border:none;background:var(--teal);color:white;display:flex;justify-content:center;align-items:center;gap:12px}
+.primary:hover{background:#035445}
+button:disabled{cursor:progress;opacity:.65}
+#lock{background:transparent;color:white;border-color:#596e7f;padding:7px 14px}
+#lock:hover{background:#243e50}
+h1,h2,p{margin:0}
+h1{font-size:clamp(28px,3vw,38px);letter-spacing:-1.4px;line-height:1.2}
+h2{font-size:21px;letter-spacing:-.65px}
+p{color:var(--muted)}
+.card{border:1px solid var(--border);background:white;border-radius:15px;overflow:hidden;box-shadow:0 3px 8px #14233404}
+#access{display:grid;grid-template-columns:1.08fr 1fr;max-width:910px;margin:clamp(40px,13vh,145px) auto 32px;box-shadow:0 18px 50px #1839580c}
+form{padding:clamp(28px,4.6vw,64px);align-self:center}
+form h1{margin:10px 0 14px}
+form label{display:block;margin:32px 0 7px;font-weight:620;font-size:14px}
+form input,form button{width:100%;height:49px}
+form button{margin:16px 0}
+small{color:var(--muted);font-size:13px}
+.art{background:radial-gradient(ellipse at 50% 48%,#185259,#0f303c 65%,#102633);display:grid;place-items:center;overflow:hidden}
+.art svg{width:100%;height:auto}
+#error{margin-top:14px;color:#ab2e38;background:#fff1f1;padding:12px 14px;border-radius:8px;border:1px solid #f6ccca}
+#notice{position:fixed;z-index:1;left:50%;transform:translateX(-50%);bottom:24px;
+ display:flex;align-items:center;gap:10px;white-space:nowrap;padding:10px 18px;
+ color:white;background:#103b40;border-radius:28px;box-shadow:0 4px 20px #10223133}
+#notice:before{content:"";width:12px;height:12px;border:2px solid #71f1c255;
+ border-top-color:var(--mint);border-radius:50%;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){#notice:before{animation:none}}
+.title{margin:36px 0 23px}
+.title p{margin-top:7px}
+#refresh{display:flex;gap:9px;align-items:center}
+.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-bottom:26px}
+.metric{padding:21px 23px;min-width:0;container-type:inline-size}
+.metric>div{display:flex;justify-content:space-between;gap:5px;align-items:center;color:var(--muted);font-size:14px;font-weight:550}
+.metric svg{height:21px;width:21px;stroke:var(--teal);fill:none;stroke-width:1.7}
+.metric:nth-child(2) svg{stroke:#a96300}
+.metric:nth-child(3) svg{stroke:#cb3e51}
+.metric:last-child{background:#113443;border-color:#113443;color:white}
+.metric:last-child>div{color:#d6ebe8}
+.metric:last-child svg{stroke:var(--mint)}
+.metric strong{display:block;font-size:clamp(17px,17cqw,34px);font-variant-numeric:tabular-nums;margin-top:8px;letter-spacing:-1px;line-height:1.25;font-weight:650;overflow-wrap:anywhere}
+.tools{padding:20px 24px}
+.tools p{font-size:13px;margin-top:3px}
+.tools label{color:var(--muted);font-size:14px}
+select{font-size:14px;padding:9px 14px}
+table{width:100%;border-collapse:collapse;text-align:left;table-layout:fixed;font-size:14px}
+th,td{padding:15px 16px;border-top:1px solid #e4ebef;overflow-wrap:anywhere}
+th:first-child,td:first-child{padding-left:24px;width:19%}
+th:nth-child(3){width:22%}
+th:nth-child(5){width:12%}
+th:last-child{width:150px}
+th{background:#f7f9fa;color:var(--muted);font-size:12px;letter-spacing:.4px;font-weight:630}
+tr:hover{background:#f8fcfb}
+td:first-child{font-weight:600}
+td:nth-child(3),td:nth-child(4){font:13px/1.5 ui-monospace,monospace}
+.badge{display:inline-flex;align-items:center;gap:7px;border-radius:30px;padding:4px 10px;font-size:13px;font-weight:600;white-space:nowrap;color:#146550;background:#dcf7ed}
+.badge:before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.overdue{background:#fff1d6;color:#945101}
+.exploited{background:#fee6e9;color:#a3293e}
+#empty{text-align:center;padding:52px 20px;border-top:1px solid var(--border)}
+#empty p{margin-top:6px}
+main{padding-bottom:50px}
+@media(max-width:960px){
+.metrics{grid-template-columns:1fr 1fr;gap:12px}
+#access{grid-template-columns:1fr;max-width:450px;margin-top:40px}
+.art{grid-row:1;height:145px}
+.art svg{height:300px;transform:translateY(-77px)}
+thead{display:none}
+tr{display:grid;grid-template-columns:1fr 1fr;padding:16px;gap:14px;border-top:1px solid var(--border)}
+td,td:first-child{width:auto;border:0;padding:0;min-width:0}
+td:before{content:attr(data-label);display:block;font:12px/1.5 system-ui,sans-serif;color:var(--muted);margin-bottom:3px}
+.tools{align-items:start;flex-direction:column;padding:16px}
+.tools .group{justify-content:space-between;width:100%}
+}
+@media(max-width:540px){
+header .tag{display:none}
+header .wrap{min-height:62px}
+.title{margin:24px 0 18px}
+.title h1{font-size:25px}
+.metric{padding:15px}
+.metric>div{font-size:13px}
+.metric svg{display:none}
+#refresh{padding:9px 12px;font-size:14px}
+}
+#token{-webkit-text-security:disc}
+#session{display:flex;gap:12px;align-items:center}
+#session form{display:flex;align-items:center;gap:8px;padding:0}
+#session form>*{display:none}
+#session #token,#session #open{display:block;width:140px;height:38px;font-size:14px;padding:7px 12px;margin:0}
+#session #token{color:white;background:#1b3545;border:1px solid #597080}
+#session #open{background:var(--mint);color:var(--ink);width:auto}
+@media(max-width:760px){
+header .wrap{flex-wrap:wrap;padding:12px 0}
+#session:has(form){width:100%;justify-content:space-between}
+#session form{flex:1;min-width:0}
+#session #token{min-width:0;width:100%}
+#session #open{white-space:nowrap}
+header:has(#session form) #lock{position:absolute;right:4%;top:12px}
+}
+@media(max-width:540px){
+ #access{margin-top:18px}
+ .art{height:112px}
+ .art svg{transform:translateY(-94px)}
+ form{padding:22px}
+ form label{margin-top:18px}
+ #empty{padding:24px 16px}
+ .metric{padding:12px}
+ .metric>div{font-size:12px}
+ .title h1{font-size:clamp(20px,6.3vw,25px)}
+ .title{gap:6px}
+ #refresh{font-size:13px;padding:8px}
+}
+@media(max-height:600px) and (max-width:540px){.art{display:none}}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+<div class="group"><svg width="33" height="36" viewBox="0 0 36 36" fill="none" stroke="#71f1c2" stroke-width="3.3" stroke-linejoin="round"><path d="M3 10 18 3l15 7-15 7zM3 18l15 7 15-7M3 26l15 7 15-7"/></svg><span class="brand">Exposure</span><span class="tag">Operations</span></div>
+<div id="session"><button id="lock" hidden>Sign out</button></div>
+</div></header>
+<main class="wrap">
+<section class="card" id="access">
+<form id="login">
+<div class="tag">Operations access</div>
+<h1>Fleet overview</h1>
+<p>Sign in to review exposures, patch deadlines and risk across your deployments.</p>
+<label for="token">Ops token</label>
+<input id="token" data-testid="dashboard-token" type="text" aria-label="Ops token" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="Enter your ops token">
+<div id="error" data-testid="dashboard-error" role="alert" hidden></div>
+<button class="primary" data-testid="dashboard-open" id="open">Open dashboard <span aria-hidden="true">→</span></button>
+<small>This tab forgets your token on sign-out.</small>
+</form>
+<div class="art" aria-hidden="true">
+<svg viewBox="0 0 440 490" xmlns="http://www.w3.org/2000/svg">
+<defs>
+<pattern id="dots" width="18" height="18" patternUnits="userSpaceOnUse"><circle cx="9" cy="9" r="1" fill="#92e9d6" opacity=".26"/></pattern>
+<linearGradient id="core" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#b8f9da"/><stop offset="1" stop-color="#30d3b3"/></linearGradient>
+<g id="node"><circle r="15" fill="#113744" stroke="#529d98"/><circle r="5" fill="#83efca"/></g>
+</defs>
+<rect width="440" height="490" fill="url(#dots)"/>
+<g fill="none" stroke="#83dece" stroke-opacity=".34" transform="translate(220 245)">
+<circle r="196"/><circle r="140" stroke-dasharray="5 8"/><circle r="97"/>
+<path d="M-196 0H196M0-196V196M-139-139 139 139M-139 139 139-139"/>
+<path stroke="#75e7ca" stroke-opacity=".8" d="M-139-139 0-140 139-139 140 0 139 139 0 140-139 139-140 0Z"/>
+<use href="#node" x="-139" y="-139"/><use href="#node" y="-140"/><use href="#node" x="139" y="-139"/><use href="#node" x="140"/><use href="#node" x="139" y="139"/><use href="#node" y="140"/><use href="#node" x="-139" y="139"/><use href="#node" x="-140"/>
+<circle r="84" fill="#143e47" stroke="#71e2c3"/>
+<path fill="url(#core)" stroke="none" d="M0-56 47-37V-2Q47 38 0 61Q-47 38-47-2V-37Z"/>
+<path d="M-21-1-6 14 24-16" stroke="#12464b" stroke-width="9" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="1"/>
+</g></svg></div>
+</section>
+<p id="notice" role="status" hidden>Loading fleet…</p>
+<section id="fleet" hidden>
+<div class="title"><div><h1>Fleet overview</h1><p>Day <strong data-testid="summary-day"></strong></p></div>
+<button id="refresh" data-testid="dashboard-refresh"><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M17 8a7 7 0 1 0-1 6M17 2v6h-6"/></svg>Refresh</button></div>
+<div class="metrics" id="metrics"></div>
+<section class="card">
+<div class="tools"><div><h2>Open exposures</h2><p id="count"></p></div>
+<div class="group"><label for="eco">Ecosystem</label>
+<select id="eco" data-testid="exposures-ecosystem">
+<option value="">All ecosystems</option><option value="plain">Plain</option><option value="wren">Wren</option><option value="heron">Heron</option><option value="crane">Crane</option>
+</select></div></div>
+<table aria-label="Open exposures"><thead><tr><th>Deployment</th><th>Advisory</th><th>Package</th><th>Version</th><th>Fix by day</th><th>State</th></tr></thead>
+<tbody data-testid="exposures" id="rows"></tbody></table>
+<div id="empty" hidden><h2>No open exposures</h2><p id="hint"></p></div>
+</section>
+</section>
+</main>
+<script>
+const el = id => document.getElementById(id);
+const fields = [
+ ['open-exposures','Open exposures','M3 4h18v16H3zM3 9h18M9 9v11'],
+ ['overdue','Overdue','M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M12 6v6l4 2'],
+ ['exploited-open','Exploited','M12 2 2 21h20zM12 8v6M12 16v2'],
+ ['risk','Fleet risk','M2 12h5l3-8 4 16 3-8h5']
+];
+for (const [id,label,path] of fields) {
+ const card=document.createElement('div');
+ card.className='card metric';
+ card.innerHTML='<div>'+label+'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+path+'"/></svg></div><strong data-testid="summary-'+id+'"></strong>';
+ el('metrics').append(card);
+}
+function render(summary, page) {
+ for (const key of ['day',...fields.map(f=>f[0])]) {
+  document.querySelector('[data-testid="summary-'+key+'"]').textContent=summary[key.replaceAll('-','_')];
+ }
+ const rows=document.createDocumentFragment();
+ for (const e of page.exposures) {
+  const row=document.createElement('tr');
+  const id='exposure-'+e.deployment_id+'/'+e.advisory_id;
+  row.dataset.testid=id;
+  const state=e.exploited?'exploited':e.overdue?'overdue':'open';
+  for (const [key,label,value] of [
+   ['deployment','Deployment',e.deployment_id],['advisory','Advisory',e.advisory_id],
+   ['package','Package',e.ecosystem+' '+e.package],['version','Version',e.version],
+   ['due','Fix by day',e.fix_by],['state','State',state]]) {
+   const cell=row.insertCell();
+   cell.dataset.label=label;
+   cell.dataset.testid=id+'-'+key;
+   if (key==='state') {
+    const badge=document.createElement('span');
+    badge.className='badge '+state;
+    badge.textContent=value;
+    cell.append(badge);
+   } else cell.textContent=value;
+  }
+  rows.append(row);
+ }
+ el('rows').replaceChildren(rows);
+ const n=page.exposures.length;
+ el('count').textContent=page.has_more?'Showing the first 50 results':n+' result'+(n===1?'':'s');
+ el('empty').hidden=n!==0;
+ el('hint').textContent=el('eco').value?'Choose another ecosystem to see more results.':'No deployments currently match a published advisory.';
+}
+let request=0;
+function signOut() {
+ request++;
+ el('access').prepend(el('login'));
+ el('open').disabled=el('refresh').disabled=false;
+ el('token').readOnly=false;
+ el('token').value='';
+ el('eco').value='';
+ el('fleet').hidden=el('lock').hidden=el('notice').hidden=true;
+ el('rows').replaceChildren();
+ document.querySelectorAll('[data-testid^="summary-"]').forEach(n=>n.textContent='');
+ el('access').hidden=false;
+ el('token').focus();
+}
+async function load() {
+ const turn=++request;
+ el('error').hidden=true;
+ el('token').readOnly=true;
+ el('notice').hidden=false;
+ el('open').disabled=el('refresh').disabled=true;
+ const get=async path=>{
+  const response=await fetch(path,{headers:{Authorization:'Bearer '+el('token').value},cache:'no-store'});
+  if (!response.ok) throw Error([401,403].includes(response.status)?'auth':'server');
+  return response.json();
+ };
+ try {
+  const [summary,page]=await Promise.all([get('/summary'),get('/exposures?limit=50'+(el('eco').value?'&ecosystem='+el('eco').value:''))]);
+  if (turn!==request) return;
+  render(summary,page);
+  el('session').prepend(el('login'));
+  el('access').hidden=true;
+  el('fleet').hidden=el('lock').hidden=false;
+ } catch (error) {
+  if (turn!==request) return;
+  signOut();
+  el('error').hidden=false;
+  el('error').textContent=error.message==='auth'?'Enter a valid ops token.':'Fleet unavailable. Please try again.';
+ } finally {
+  if (turn===request) {
+   el('notice').hidden=true;
+   el('token').readOnly=false;
+   el('open').disabled=el('refresh').disabled=false;
+  }
+ }
+}
+el('login').onsubmit=e=>{e.preventDefault();load()};
+el('lock').onclick=signOut;
+el('refresh').onclick=el('eco').onchange=load;
+</script>
+</body>
+</html>
