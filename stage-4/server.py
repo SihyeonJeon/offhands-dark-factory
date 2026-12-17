@@ -25,6 +25,9 @@ ROUTES = {
     ("POST", "freezes"): ("team", "ops"),
     ("POST", "releases"): ("feed",),
     ("POST", "advisories"): ("feed",),
+    ("POST", "acceptances"): ("team", "ops"),
+    ("POST", "amendments"): ("feed",),
+    ("POST", "withdrawal"): ("feed",),
     ("POST", "exploited"): ("feed",),
     ("POST", "scans"): ("scanner",),
     ("POST", "changes"): ("ops",),
@@ -44,9 +47,9 @@ def route(method, path):
             return op, ident
         case ["deployments", ident, "changes" | "scans" as op] if method == "POST":
             return op, ident
-        case ["advisories", ident, "exploited"] if method == "POST":
-            return "exploited", ident
-        case [op] if method == "POST" and op in ("releases", "advisories", "plans", "tokens", "freezes", "yanks"):
+        case ["advisories", ident, "exploited" | "amendments" | "withdrawal" as op] if method == "POST":
+            return op, ident
+        case [op] if method == "POST" and op in ("releases", "advisories", "plans", "tokens", "freezes", "yanks", "acceptances"):
             return op, None
         case ["summary" | "exposures" as op] if method == "GET":
             return op, None
@@ -67,10 +70,20 @@ def read(fleet, op, ident, team, query):
         require(fleet.floor <= day <= fleet.day)
         return day
 
+    def known(day):
+        if "known" not in params:
+            return fleet.day
+        values = params["known"]
+        require("as_of" in params and len(values) == 1 and re.fullmatch("[0-9]+", values[0]))
+        cutoff = int(values[0])
+        require(max(day, fleet.known_floor) <= cutoff <= fleet.day)
+        return cutoff
+
     if op == "deployments":
         return {"deployment": fleet.at(ident, as_of())[0]}
     if op == "summary":
-        return fleet.summary(as_of())
+        day = as_of()
+        return fleet.summary(day, known(day))
     dep = params.get("deployment_id", [None])[0]
     limit = params.get("limit", ["100"])[0]
     require(re.fullmatch("[0-9]+", limit) and 1 <= int(limit) <= 500)
@@ -82,14 +95,18 @@ def read(fleet, op, ident, team, query):
     ecosystem = params.get("ecosystem", [None])[0]
     require(ecosystem is None or ecosystem in ECOSYSTEMS)
     day = as_of()
+    cutoff = known(day)
     require(dep is None or fleet.visible(dep, team), 404, "not_found")
-    return fleet.exposures(team, dep, after, int(limit), ecosystem, day)
+    return fleet.exposures(team, dep, after, int(limit), ecosystem, day, cutoff)
 
 
 def project(rows):
     fleet = Fleet()
     for row in rows:
         event = json.loads(row)
+        if event == ["known_floor", fleet.day]:
+            fleet.known_floor = fleet.day
+            continue
         if event == ["floor", fleet.day]:
             fleet.floor = fleet.day
             continue
@@ -134,7 +151,7 @@ class Service:
         if self.snapshot is not None:
             return self.snapshot
         packed = zlib.compress(b"\n".join(self.rows()), 1)
-        self.snapshot = {"stage3": base64.b64encode(packed).decode(),
+        self.snapshot = {"stage4": base64.b64encode(packed).decode(),
                          "sha256": hashlib.sha256(packed).hexdigest()}
         return self.snapshot
 
@@ -142,7 +159,7 @@ class Service:
         # Reimporting the exact current journal is an identity operation.
         if b == self.snapshot:
             return
-        tag = "stage1" if "stage1" in b else "stage3"
+        tag = next((x for x in ("stage1", "stage3") if x in b), "stage4")
         fields(b, tag + " sha256")
         require(type(b[tag]) is str and type(b["sha256"]) is str)
         try:
@@ -155,11 +172,14 @@ class Service:
                 # Both earlier services exported the same envelope.
                 fleet.floor = fleet.day
                 rows.append(encode(["floor", fleet.day]))
+            if tag != "stage4":
+                fleet.known_floor = fleet.day
+                rows.append(encode(["known_floor", fleet.day]))
         except (ValueError, TypeError, KeyError, IndexError, zlib.error, Failure, RecursionError):
             raise Failure(422, "validation_failed") from None
         self.save(rows, replace=True)
         self.fleet = fleet
-        self.snapshot = b if tag == "stage3" else None
+        self.snapshot = b if tag == "stage4" else None
 
     def dispatch(self, method, url, headers, data):
         path, _, query = url.partition("?")
@@ -187,7 +207,7 @@ class Service:
         op, ident = route(method, path)
         require(role in ROUTES[method, op], 403, "forbidden")
         if ident is not None:
-            found = (ident in f.advisories if op in ("advisories", "exploited")
+            found = (ident in f.advisories if op in ("advisories", "exploited", "amendments", "withdrawal")
                      else f.visible(ident, team))
             require(found, 404, "not_found")
         if method == "GET":
@@ -196,7 +216,7 @@ class Service:
         key = headers.get("Idempotency-Key", "")
         require(1 <= len(key) <= 200)
         body = decode(data)
-        validate(op, body)
+        validate(op, body, f.advisories[ident]["ecosystem"] if op == "amendments" else None)
         canonical = encode(body)
         scope = role if team is None else "team:" + team
         if (scope, key) in f.replies:

@@ -152,7 +152,7 @@ def check_range(eco, r):
         require(version(eco, lo) < version(eco, hi))
 
 
-def validate(op, b):
+def validate(op, b, eco=None):
     integer(b.get("day"))
     if op == "tokens":
         if "role" in b:
@@ -191,7 +191,23 @@ def validate(op, b):
         for r in b["ranges"]:
             check_range(eco, r)
     elif op == "exploited":
+        fields(b, "day since" if "since" in b else "day")
+        integer(b.get("since", b["day"]), 0, b["day"])
+    elif op == "amendments":
+        require(len(b) >= 2 and b.keys() <= {"day", "ranges", "severity"})
+        if "severity" in b:
+            integer(b["severity"], 0, 100)
+        if "ranges" in b:
+            require(type(b["ranges"]) is list and 1 <= len(b["ranges"]) <= 10)
+            for r in b["ranges"]:
+                check_range(eco, r)
+    elif op == "withdrawal":
         fields(b, "day")
+    elif op == "acceptances":
+        fields(b, "deployment_id advisory_id until day")
+        string(b["deployment_id"], ID)
+        string(b["advisory_id"], ID)
+        integer(b["until"], b["day"])
     elif op == "scans":
         fields(b, "day packages")
         require(type(b["packages"]) is list)
