@@ -10,7 +10,7 @@ Stage material: `challenges/exposure/test/world_4.py` (`PROFILES = standard, sha
 - R302. `POST /advisories/{id}/withdrawal` (feed) `{day}` only → `200 {"advisory": {...}}`. From then on the advisory exposes nothing (its open exposures close at that moment; later scans do not reopen them).
 - R303. Both require `Idempotency-Key` (§12); both carry `day` with normal stale_time rules; unknown advisory id → 404; other callers → 403.
 - R304. Amending, withdrawing, or flagging exploited (§7) a withdrawn advisory → `409 withdrawn`.
-- R305. Advisory record shows current `ranges` and `severity`, and always carries `amended_day` (day of last amendment or null) and `withdrawn_day` (or null), plus all earlier fields (published_day, exploited_day, ecosystem…).
+- R305. Advisory record shows current `ranges` and `severity`, and always carries `amended_day` (day of last amendment or null) and `withdrawn_day` (or null), plus all earlier fields (published_day, exploited_day, ecosystem…). Exception (R327): replay of a response completed before an imported export repeats the old body exactly.
 
 ## B. Exploits found late
 - R306. `POST /advisories/{id}/exploited` may carry `since`: integer 0 ≤ since ≤ flag's `day`; anything else → 422. `since` < advisory's `published_day` → `409 before_publication`. exploited_day = since, else the flag's day.
@@ -19,7 +19,7 @@ Stage material: `challenges/exposure/test/world_4.py` (`PROFILES = standard, sha
 ## C. Exposures over time (restated rule 2, §9, rule 5)
 - R308. Requests are ordered by `day`, then by the order the service accepted them (a "moment").
 - R309. A deployment runs, at a moment, what its last scan up to that moment reported.
-- R310. An advisory has, at a moment, the ranges and severity of its last amendment up to that moment, else those it was published with; it covers nothing before its publication or after its withdrawal.
+- R310. An advisory has, at a moment, the ranges and severity in force after its amendments up to that moment, else those it was published with — partial amendments accumulate (a ranges-only amendment keeps an earlier severity change, and vice versa); it covers nothing before its publication or after its withdrawal.
 - R311. An exposure runs from the moment rule 2 starts to hold until the moment it stops; `opened_day` = day of its first moment (late scans can move it earlier or split history).
 - R312. Rule 5 replaced: `fix_by` = opened_day + days per §9 for the advisory's severity **on the day read** (highest accepted day, or `as_of`); an amendment of severity moves fix_by (and thus `overdue`).
 - R313. An open exposure is one that holds now. "Reading the past" shows each day as known now, including what later-arriving late scans say about it.
@@ -32,7 +32,7 @@ Stage material: `challenges/exposure/test/world_4.py` (`PROFILES = standard, sha
 
 ## E. Reading what was known
 - R318. `GET /exposures` and `GET /summary` accept `known` together with `as_of`: integer day with as_of ≤ known ≤ highest accepted day. Anything else, or `known` without `as_of` → 422, checked after `as_of`.
-- R319. With `known`, the response shows day `as_of` as the service knew it at the end of day `known`: as if the only requests made were those accepted before the first accepted request with `day` > known (an acceptance-order prefix of the log).
+- R319. With `known`, the response shows day `as_of` as the service knew it at the end of day `known`: as if the only requests made were those accepted before the first accepted request with `day` > known (an acceptance-order prefix of the log; "accepted" = answered 200/201 — refusals do not cut the prefix, and late scans with day ≤ known accepted before that cut are included).
 
 ## F. Accepted risk
 - R320. `POST /acceptances` (team for own deployments, ops) `{deployment_id, advisory_id, until, day}` → `201 {"acceptance": {"deployment_id","advisory_id","from": <day>,"until"}}`. `until` integer ≥ day else 422. Idempotency-Key required (§12); stale_time applies; feed/scanner → 403.
@@ -47,7 +47,7 @@ Stage material: `challenges/exposure/test/world_4.py` (`PROFILES = standard, sha
 
 ## H. State takeover
 - R327. `POST /_test/import` also accepts a document exported by the stage-3 service (stage-3/ at cf5c857): advisories never amended or withdrawn, no acceptances, quarter continues, pre-export responses replayed exactly (old bodies, without new fields).
-- R328. After such an import, a scan dated before the highest day the document records → `409 stale_time` (the 14-day late window cannot reach before it), and `known` must also be ≥ that day, earlier → 422. The stage-3 `as_of` floor (R221) persists. Floors survive restart and a later stage-4 export/import.
+- R328. After such an import, a scan dated before the highest day the document records → `409 stale_time` (the 14-day late window cannot reach before it), and `known` must also be ≥ that day, earlier → 422. An existing `as_of` floor from an earlier import (R221) persists, but a stage-3 document creates no new `as_of` floor: its own history stays readable with `as_of` (e.g. prior floor 2, export day 5: `as_of=2&known=5` allowed, `known=4` → 422, new scan day 4 → 409 stale_time). Idempotent replay still precedes stale_time. Floors survive restart and a later stage-4 export/import.
 - R329. Stage-4 export/import round-trips amendments, withdrawals, late flags, late scans with their acceptance order, and acceptances; foreign document → 422.
 
 ## I. Starting policy and goal
