@@ -125,7 +125,10 @@ class Service:
     def __init__(self):
         self.db = sqlite3.connect(os.getenv("DB", "fleet.db"), check_same_thread=False)
         self.db.execute("PRAGMA journal_mode=WAL")
-        self.db.execute("PRAGMA synchronous=FULL")
+        # WAL commits survive a process kill. Sync at checkpoints so ordinary
+        # journal writes need not wait for a disk flush per response. Host
+        # power loss can roll back changes since the last sync.
+        self.db.execute("PRAGMA synchronous=NORMAL")
         self.db.execute("CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY, data BLOB)")
         self.fleet = project(self.rows())
         self.lock = threading.Lock()

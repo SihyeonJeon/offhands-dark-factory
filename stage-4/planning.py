@@ -108,6 +108,8 @@ class Plan:
                 extend({p: target}, room-cost)
                 if best and (not minimum or not limit):
                     break
+        # Release the recursive closure immediately, including this plan's indexes.
+        del extend
         return best
 
     def baseline(self):
@@ -130,14 +132,28 @@ class Plan:
                     risk *= 5 if self.day > due else 1
                     ranked.append((-risk, d, aid, p, targets))
         ranked.sort()
+        full = False
         while True:
+            # Once all slots are taken, only shared slots already purchased
+            # can ever be used. Preserve the order of both walks and targets.
+            if not full and len(self.used) == self.slots:
+                full = True
+                ranked = [(risk, d, aid, p, reusable)
+                          for risk, d, aid, p, targets in ranked
+                          if p not in self.selected[d] and p[0] != "plain"
+                          and (reusable := [v for v in targets if (p, v) in self.used])]
             progress = False
             for _, d, _, p, targets in ranked:
-                if p not in self.selected[d]:
-                    extra = self.bundle(d, p, targets, single=True)
-                    if extra:
-                        self.add(d, extra)
+                if p in self.selected[d]:
+                    continue
+                for target in targets:
+                    if not full and len(self.used) == self.slots and self.cost(p, target):
+                        continue
+                    move = {p: target}
+                    if self.conflict(d, move) is None:
+                        self.add(d, move)
                         progress = True
+                        break
             if progress:
                 continue
             for _, d, _, p, targets in ranked:
