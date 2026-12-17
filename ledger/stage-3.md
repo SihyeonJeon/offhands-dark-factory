@@ -9,7 +9,7 @@ Stage material: `challenges/exposure/test/world_3.py` (`PROFILES = standard, sha
 - R201. `POST /releases` accepts optional `requires`: list of 0–10 entries `{"package": <name>, "range": {"introduced": v|null, "fixed": v|null}}`; each names a package of the **same ecosystem** as the release (no ecosystem field inside the entry; any unknown field → 422).
 - R202. A requirement's range follows §3/R20–R21 in the ecosystem's version order ("Versions"; bad version text → 422; both set → introduced strictly older than fixed).
 - R203. A requirement names a package other than the release's own, and each package at most once per release; else 422. The named package need not have a release yet.
-- R204. The release record always shows `requires` (`[]` when none), entries as given (version text as written, R110).
+- R204. The release record always shows `requires` (`[]` when none), entries as given (version text as written, R110). Exception (R220): a replay of a response completed before an imported export repeats that old body exactly, without `requires`.
 - R205. On a deployment, package P **requires** package Q when the release of the version of P the deployment runs (same version, R109) lists Q. The requirement **holds** when the deployment runs Q at a version inside the requirement's range (not running Q → does not hold).
 
 ## B. Top-level packages and `via`
@@ -34,11 +34,11 @@ Stage material: `challenges/exposure/test/world_3.py` (`PROFILES = standard, sha
 
 ## E. State takeover
 - R220. `POST /_test/import` also accepts a document exported by the stage-2 service (stage-2/ at b0f0b12): its releases require nothing, every package keeps its ecosystem, the quarter continues; a response completed before the export is replayed exactly as it was.
-- R221. After such an import, `as_of` must also be at least the highest `day` the document records; earlier → 422.
+- R221. After such an import, `as_of` must also be at least the highest `day` the document records — read as its highest accepted day (R16), not future freeze bounds or refused requests' days; earlier → 422. This floor persists across restart and across a later stage-3 export/import.
 - R222. Stage-3 export/import round-trips everything including `requires` and full history needed for `as_of`; foreign documents → 422, nothing changes.
 
 ## F. Starting policy (scored zero mark) and goal
-- R223. Baseline: §14 with ecosystems, slots, freezes and yanks as in stage 2; an upgrade is added only when rule 3 allows it; its version is the oldest that closes the exposure and that rule 3 allows; exposures no such version closes are passed over. When a walk adds an upgrade, walk the list again. When a walk adds nothing, take the first exposure on the list that a rule-3-allowed set of upgrades of its deployment would close; add such a set with the fewest upgrades; walk again. Stop when there is none.
+- R223. Baseline: §14 with ecosystems, slots, freezes and yanks as in stage 2; an upgrade is added only when rule 3 allows it; its version is the oldest that closes the exposure and that rule 3 allows; exposures no such version closes are passed over. When a walk adds an upgrade, walk the list again. When a walk adds nothing, take the first exposure on the list that a rule-3-allowed set of upgrades of its deployment would close; add such a set with the fewest upgrades (counted as upgrades added, even when shared slots cost less); walk again. Stop when there is none.
 - R224. Goal: lower quarter loss than R223 on `world_3` quarters of every profile in `PROFILES` (`make_quarter(seed, profile)`), audits passing, every request < 1 s (reset/import < 10 s).
 
 ## Lead decisions on open points
