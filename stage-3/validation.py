@@ -190,6 +190,8 @@ def validate(op, b):
         require(type(b["ranges"]) is list and 1 <= len(b["ranges"]) <= 10)
         for r in b["ranges"]:
             check_range(eco, r)
+    elif op == "exploited":
+        fields(b, "day")
     elif op == "scans":
         fields(b, "day packages")
         require(type(b["packages"]) is list)
