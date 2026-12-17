@@ -19,6 +19,7 @@ class History:
         self.accepted = defaultdict(dict)
         self.discovered = {}
         self.cache = {}
+        self.last_summary = None
 
     def roots(self, running):
         edges = {p: self.needs[p, version(p[0], text)].keys() & running.keys()
@@ -44,13 +45,18 @@ class History:
         log = self.history[d]
         if log and log[-1][0] == day:
             log.pop()
-        if log and self.open[d] is log[-1][4]:
-            self.open[d] = self.open[d].copy()
         log.append((day, self.deps[d].copy(), self.running[d], self.via.get(d, {}), self.open[d]))
 
     def writable(self, d, day):
-        if self.history[d][-1][0] < day:
+        log = self.history[d]
+        if log[-1][0] < day:
             self.record(d, day)
+        # Metadata and scans that leave exposures unchanged can share the
+        # previous map and its subtotal. Detach before the first row edit,
+        # including an edit after a metadata change on the same day.
+        if len(log) > 1 and self.open[d] is log[-2][4]:
+            self.open[d] = self.open[d].copy()
+            log[-1] = (*log[-1][:4], self.open[d])
 
     def at(self, d, day, known=None):
         log = self.history[d]
@@ -160,6 +166,11 @@ class History:
             day = self.day
         if known is None:
             known = self.day
+        # Reuse repeated reads only within one mutation sequence. Even a
+        # backdated scan advances the sequence before changing history.
+        query = self.sequence, day, known
+        if self.last_summary is not None and self.last_summary[0] == query:
+            return self.last_summary[1]
         total = late = flagged = risk = 0
         for d in self.deps:
             dep, _, _, rows = self.at(d, day, known)
@@ -180,5 +191,7 @@ class History:
             late += n
             flagged += flags
             risk += value * dep["criticality"]
-        return dict(day=day, open_exposures=total, overdue=late,
-                    exploited_open=flagged, risk=risk)
+        result = dict(day=day, open_exposures=total, overdue=late,
+                      exploited_open=flagged, risk=risk)
+        self.last_summary = query, result
+        return result
