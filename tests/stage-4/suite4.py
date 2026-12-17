@@ -826,14 +826,16 @@ def late_scans_and_known_reads_at_full_volume(c, o):
 class NormClient4(Client):
     """Run the stage-1..3 suites against stage 4: drop the null-valued fields stage 4 adds (tested here)."""
 
-    def __init__(self, base, strip_plain=False):
+    def __init__(self, base, strip_plain=False, strip3=True):
         super().__init__(base)
-        self.strip_plain = strip_plain
+        self.strip_plain, self.strip3 = strip_plain, strip3
 
     def request(self, *a, **kw):
         r = super().request(*a, **kw)
         if r.json is not None:
-            r.json = s3._strip3(_strip4(r.json))
+            r.json = _strip4(r.json)
+            if self.strip3:                  # stage-1/2 suites: also drop stage-3 fields (via, requires [])
+                r.json = s3._strip3(r.json)
             if self.strip_plain:
                 r.json = s2._strip(r.json)
         return r
@@ -892,7 +894,7 @@ def main():
     o3 = argparse.Namespace(**vars(o))
     o3.stage1_url, o3.stage2_url = o.stage1_url, o.stage2_url
     if o.stage3_tests:
-        c3 = NormClient4(o.url)
+        c3 = NormClient4(o.url, strip3=False)
         clients.append(c3)
         o3b = argparse.Namespace(**vars(o3))
         o3b.baseline_url = None          # the stage-3 R223 differential compares a stage-3 baseline; R330 is tested here
