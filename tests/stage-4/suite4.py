@@ -868,6 +868,12 @@ def late_scans_and_known_reads_at_full_volume(c, o):
     probe = ["/summary", "/summary?as_of=90&known=120", "/exposures?limit=500&as_of=150", "/deployments/dep007"]
     before = [c.get(q, OPS).json for q in probe]
     import time as _t
+
+    def wal(at):                     # evidence only, outside the public interface; never asserted
+        if getattr(o, "wal_file", None):
+            sz = os.path.getsize(o.wal_file) if os.path.exists(o.wal_file) else 0
+            print(f"      WAL {sz / 1e6:.1f} MB {at}")
+    wal("before SIGKILL")
     t0 = _t.monotonic()
     s1.restart(c, o)
     print(f"      D13/R11: healthy {(_t.monotonic() - t0):.2f}s after SIGKILL at full volume")
@@ -879,16 +885,18 @@ def late_scans_and_known_reads_at_full_volume(c, o):
           f"50 concurrent reads after restart (R331): max {max(r.elapsed for r in rs):.3f}s")
     e = c.get("/_test/export")
     expect(e, 200)
+    wal("before import")
     t1 = _t.monotonic()
     expect(c.post("/_test/import", raw=e.text), 204)
     t_imp = _t.monotonic() - t1
     check([c.get(q, OPS).json for q in probe] == before, "export/import after SIGKILL keeps the answers")
+    wal("before reset (after importing the full-volume document)")
     t2 = _t.monotonic()
     W4(c)
     t_reset = _t.monotonic() - t2
     check(e.elapsed < 10 and t_imp < 10 and t_reset < 10, f"export {e.elapsed:.2f}s import {t_imp:.2f}s reset {t_reset:.2f}s (R12: 10 s)")
     print(f"      R12: export {e.elapsed:.2f}s, import {t_imp:.2f}s, reset {t_reset:.2f}s after restart; reads after restart max "
-          f"{max(r.elapsed for r in rs):.3f}s")
+          f"{max(r.elapsed for r in rs):.3f}s; first reads {[round(r.elapsed, 3) for r in after]}")
 
 
 # ================================================================ runner
@@ -936,6 +944,7 @@ def main():
         ap.add_argument(f"--stage{n}-tests", action="store_true")
     ap.add_argument("--baseline-url", default=None)
     ap.add_argument("--restart-cmd", default=None)
+    ap.add_argument("--wal-file", default=None, help="report only: print this file's size at the full-volume restart points")
     ap.add_argument("--chrome", default="/usr/bin/google-chrome")
     ap.add_argument("-k", action="append", default=[])
     ap.add_argument("--skip-slow", action="store_true")
