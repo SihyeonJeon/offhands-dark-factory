@@ -142,6 +142,16 @@ def reset(obj):
         settings(d)
 
 
+def check_range(eco, r):
+    fields(r, "introduced fixed")
+    lo, hi = r["introduced"], r["fixed"]
+    for v in (lo, hi):
+        if v is not None:
+            check_version(eco, v)
+    if lo and hi:
+        require(version(eco, lo) < version(eco, hi))
+
+
 def validate(op, b):
     integer(b.get("day"))
     if op == "tokens":
@@ -153,7 +163,18 @@ def validate(op, b):
             string(b["team_id"], ID)
         string(b["token"])
     elif op in ("releases", "yanks"):
-        package_fields(b, "package version day")
+        extra = " requires" if op == "releases" and "requires" in b else ""
+        package_fields(b, "package version day" + extra)
+        if extra:
+            deps = b["requires"]
+            require(type(deps) is list and len(deps) <= 10)
+            seen = {b["package"]}
+            for entry in deps:
+                fields(entry, "package range")
+                string(entry["package"], PACKAGE)
+                require(entry["package"] not in seen)
+                seen.add(entry["package"])
+                check_range(package(b)[0], entry["range"])
         check_version(package(b)[0], b["version"])
     elif op == "freezes":
         fields(b, "deployment_id day from until")
@@ -168,15 +189,7 @@ def validate(op, b):
         integer(b["likelihood"], 0, 1000)
         require(type(b["ranges"]) is list and 1 <= len(b["ranges"]) <= 10)
         for r in b["ranges"]:
-            fields(r, "introduced fixed")
-            lo, hi = r["introduced"], r["fixed"]
-            for v in (lo, hi):
-                if v is not None:
-                    check_version(eco, v)
-            if lo and hi:
-                require(version(eco, lo) < version(eco, hi))
-    elif op == "exploited":
-        fields(b, "day")
+            check_range(eco, r)
     elif op == "scans":
         fields(b, "day packages")
         require(type(b["packages"]) is list)

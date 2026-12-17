@@ -1,4 +1,5 @@
 import os
+from history import History
 from collections import defaultdict
 from bisect import bisect_left, bisect_right
 
@@ -21,8 +22,9 @@ def weight(a, due, day):
         5 if day > due else 1)
 
 
-class Fleet:
+class Fleet(History):
     def __init__(self, reset=None):
+        super().__init__()
         self.day = 0
         self.planned = set()
         self.versions = defaultdict(dict)
@@ -45,6 +47,7 @@ class Fleet:
                 self.assign(("team", t["team_id"]), t["token"])
             for d in reset["deployments"]:
                 self.deps[d["deployment_id"]] = dict(d, packages=[], last_scan_day=None)
+                self.record(d["deployment_id"], 0)
 
     def assign(self, caller, token):
         require(token not in self.used, 409, "token_taken")
@@ -56,45 +59,43 @@ class Fleet:
     def visible(self, dep, team):
         return dep in self.deps and (team is None or self.deps[dep]["team_id"] == team)
 
-    def exposures(self, team, dep, after, limit, ecosystem):
+    def exposures(self, team, dep, after, limit, ecosystem, day):
         rows = []
         for d in sorted(self.deps):
             if (dep and d != dep) or not self.visible(d, team) or d < after[0]:
                 continue
-            ids = sorted(self.open[d] if not ecosystem else
-                         self.open[d].keys() & self.by_ecosystem[ecosystem])
+            _, running, via, opened_rows = self.at(d, day)
+            ids = sorted(opened_rows if not ecosystem else
+                         opened_rows.keys() & self.by_ecosystem[ecosystem])
             start = bisect_right(ids, after[1]) if d == after[0] else 0
             for aid in ids[start:]:
                 a = self.advisories[aid]
                 if len(rows) == limit:
                     return dict(exposures=rows, has_more=True)
                 p = package(a)
-                opened, due = self.open[d][aid]
+                opened, due = opened_rows[aid]
+                flag = a["exploited_day"]
                 rows.append(dict(deployment_id=d, advisory_id=aid, ecosystem=p[0], package=p[1],
-                                 version=self.running[d][p], opened_day=opened, fix_by=due,
-                                 exploited=a["exploited_day"] is not None, overdue=self.day > due))
+                                 version=running[p], via=via[p], opened_day=opened, fix_by=due,
+                                 exploited=flag is not None and flag <= day, overdue=day > due))
         return dict(exposures=rows, has_more=False)
-
-    def summary(self):
-        total = overdue = exploited = risk = 0
-        for d, rows in self.open.items():
-            criticality = self.deps[d]["criticality"]
-            total += len(rows)
-            for aid, (_, due) in rows.items():
-                a = self.advisories[aid]
-                overdue += self.day > due
-                exploited += a["exploited_day"] is not None
-                risk += criticality * weight(a, due, self.day)
-        return dict(day=self.day, open_exposures=total, overdue=overdue,
-                    exploited_open=exploited, risk=risk)
 
     def reconcile(self, d, aid, day):
         a = self.advisories[aid]
         v = self.running[d].get(package(a))
-        if v and affected(version(a["ecosystem"], v), a):
-            self.open[d].setdefault(aid, (day, deadline(day, a["severity"])))
+        active = bool(v and affected(version(a["ecosystem"], v), a))
+        if active == (aid in self.open[d]):
+            return
+        self.writable(d, day)
+        if active:
+            due = deadline(day, a["severity"])
+            self.open[d][aid] = day, due
         else:
-            self.open[d].pop(aid, None)
+            _, due = self.open[d].pop(aid)
+        sign = 1 if active else -1
+        flagged = a["exploited_day"] is not None
+        risk = self.deps[d]["criticality"] * a["severity"] * (10 if flagged else 1)
+        self.account(day, due, sign, sign * flagged, sign * risk)
 
     def mutate(self, op, ident, b, restoring=False, team=None):
         day = b["day"]
@@ -111,7 +112,9 @@ class Fleet:
             if op == "releases":
                 require(order not in versions, 409, "already_released")
                 versions[order] = b["version"]
-                answer = 201, {"release": dict(b, ecosystem=p[0])}
+                deps = b.get("requires", [])
+                self.needs[p, order] = {(p[0], x["package"]): x["range"] for x in deps}
+                answer = 201, {"release": dict(b, ecosystem=p[0], requires=deps)}
             else:
                 require(order in versions, 409, "unknown_release")
                 require(order not in self.yanked[p], 409, "already_yanked")
@@ -135,11 +138,20 @@ class Fleet:
         elif op == "exploited":
             a = self.advisories[ident]
             require(a["exploited_day"] is None, 409, "already_exploited")
+            for d, rows in self.open.items():
+                if ident in rows:
+                    self.account(day, rows[ident][1], 0, 1,
+                                 9 * a["severity"] * self.deps[d]["criticality"])
             a["exploited_day"] = day
             answer = 200, {"advisory": a}
         elif op in ("scans", "changes"):
             d = self.deps[ident]
             if op == "changes":
+                delta = b.get("criticality", d["criticality"]) - d["criticality"]
+                if delta:
+                    for aid, (_, due) in self.open[ident].items():
+                        a = self.advisories[aid]
+                        self.account(day, due, 0, 0, delta * weight(a, due, 0))
                 d.update({k: v for k, v in b.items() if k != "day"})
             else:
                 new = {package(i): i["version"] for i in b["packages"]}
@@ -147,6 +159,7 @@ class Fleet:
                         409, "unknown_release")
                 old = self.running[ident]
                 self.running[ident] = new
+                self.via[ident] = self.roots(new)
                 for p in old.keys() | new.keys():
                     if old.get(p) != new.get(p):
                         for aid in self.by_package[p]:
@@ -154,6 +167,7 @@ class Fleet:
                 d.update(packages=[dict(ecosystem=e, package=p, version=new[e,p])
                                    for e, p in sorted(new)],
                          last_scan_day=day)
+            self.record(ident, day)
             answer = 200, {"deployment": d}
         else:
             require(day not in self.planned, 409, "already_planned")

@@ -54,13 +54,24 @@ def route(method, path):
 
 
 def read(fleet, op, ident, team, query):
-    if op == "deployments":
-        return {"deployment": fleet.deps[ident]}
     if op == "advisories":
         return {"advisory": fleet.advisories[ident]}
     params = parse_qs(query, keep_blank_values=True)
+
+    def as_of():
+        values = params.get("as_of")
+        if values is None:
+            return fleet.day
+        require(len(values) == 1 and re.fullmatch("[0-9]+", values[0]))
+        day = int(values[0])
+        require(fleet.floor <= day <= fleet.day)
+        return day
+
+    if op == "deployments":
+        return {"deployment": fleet.at(ident, as_of())[0]}
+    if op == "summary":
+        return fleet.summary(as_of())
     dep = params.get("deployment_id", [None])[0]
-    require(dep is None or fleet.visible(dep, team), 404, "not_found")
     limit = params.get("limit", ["100"])[0]
     require(re.fullmatch("[0-9]+", limit) and 1 <= int(limit) <= 500)
     after = ("", "")
@@ -70,13 +81,18 @@ def read(fleet, op, ident, team, query):
         after = cursor.split("/")
     ecosystem = params.get("ecosystem", [None])[0]
     require(ecosystem is None or ecosystem in ECOSYSTEMS)
-    return fleet.exposures(team, dep, after, int(limit), ecosystem)
+    day = as_of()
+    require(dep is None or fleet.visible(dep, team), 404, "not_found")
+    return fleet.exposures(team, dep, after, int(limit), ecosystem, day)
 
 
 def project(rows):
     fleet = Fleet()
     for row in rows:
         event = json.loads(row)
+        if event == ["floor", fleet.day]:
+            fleet.floor = fleet.day
+            continue
         if len(event) == 1:
             fleet = Fleet(event[0])
             continue
@@ -97,16 +113,14 @@ class Service:
         self.fleet = project(self.rows())
         self.lock = threading.Lock()
         self.snapshot = None
-        self.totals = None
 
     def rows(self):
         return (row for row, in self.db.execute("SELECT data FROM events ORDER BY seq"))
 
     def save(self, rows, replace=False):
-        # Under the service lock, a journal change invalidates both views,
+        # Under the service lock, a journal change invalidates the export,
         # including a refusal that changes only the retry history.
         self.snapshot = None
-        self.totals = None
         try:
             with self.db:
                 if replace:
@@ -120,7 +134,7 @@ class Service:
         if self.snapshot is not None:
             return self.snapshot
         packed = zlib.compress(b"\n".join(self.rows()), 1)
-        self.snapshot = {"stage1": base64.b64encode(packed).decode(),
+        self.snapshot = {"stage3": base64.b64encode(packed).decode(),
                          "sha256": hashlib.sha256(packed).hexdigest()}
         return self.snapshot
 
@@ -128,19 +142,24 @@ class Service:
         # Reimporting the exact current journal is an identity operation.
         if b == self.snapshot:
             return
-        fields(b, "stage1 sha256")
-        require(type(b["stage1"]) is str and type(b["sha256"]) is str)
+        tag = "stage1" if "stage1" in b else "stage3"
+        fields(b, tag + " sha256")
+        require(type(b[tag]) is str and type(b["sha256"]) is str)
         try:
-            packed = base64.b64decode(b["stage1"], validate=True)
-            require(base64.b64encode(packed).decode() == b["stage1"])
+            packed = base64.b64decode(b[tag], validate=True)
+            require(base64.b64encode(packed).decode() == b[tag])
             require(hashlib.sha256(packed).hexdigest() == b["sha256"])
             rows = zlib.decompress(packed).splitlines()
             fleet = project(rows)
+            if tag == "stage1":
+                # Both earlier services exported the same envelope.
+                fleet.floor = fleet.day
+                rows.append(encode(["floor", fleet.day]))
         except (ValueError, TypeError, KeyError, IndexError, zlib.error, Failure, RecursionError):
             raise Failure(422, "validation_failed") from None
         self.save(rows, replace=True)
         self.fleet = fleet
-        self.snapshot = b
+        self.snapshot = b if tag == "stage3" else None
 
     def dispatch(self, method, url, headers, data):
         path, _, query = url.partition("?")
@@ -171,10 +190,6 @@ class Service:
             found = (ident in f.advisories if op in ("advisories", "exploited")
                      else f.visible(ident, team))
             require(found, 404, "not_found")
-        if op == "summary":
-            if self.totals is None:
-                self.totals = encode(f.summary())
-            return 200, self.totals
         if method == "GET":
             return 200, encode(read(f, op, ident, team, query))
 
