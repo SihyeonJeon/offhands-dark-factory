@@ -231,13 +231,17 @@ class Fleet(History):
             if not self.eligible(d, day):
                 continue
             gap = next(n for n in range(1, 8) if (day+n) % 7 in windows)
-            packages = {package(self.advisories[aid]) for aid in self.open[d]}
-            for p in packages:
+            if not self.open[d]:
+                continue
+            for p, current in planner.current[d].items():
+                if not self.by_package.get(p):
+                    continue
                 if p not in choices:
                     choices[p] = self.choices(p)
                 ids, masks, latest = choices[p]
-                current = version(p[0], self.running[d][p])
                 before = masks[current]
+                if not before:
+                    continue
                 # Equal exposure deadlines and windows imply equal costs,
                 # independent of deployment criticality (applied below).
                 key = (p, current, gap, tuple(self.open[d][aid][1] for aid in ids

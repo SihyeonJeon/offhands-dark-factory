@@ -44,6 +44,12 @@ class Plan:
                 self.used.add((p, v))
             else:
                 self.used.add((p, v, d))
+            # Keep the reverse index current so the next extension only
+            # needs to validate edges incident to its additional moves.
+            for dep in self.f.needs[p, self.current[d][p]]:
+                del self.parents[d][dep][p]
+            for dep, bounds in self.f.needs[p, v].items():
+                self.parents[d][dep][p] = bounds
             self.selected[d][p] = v
 
     def result(self):
@@ -51,19 +57,22 @@ class Plan:
                 for p, v in moves.items()]
 
     def conflict(self, d, changed):
+        pinned = self.selected[d]
         # An edge not touching a changed endpoint is irrelevant. A broken
         # edge with one pinned endpoint forces the other endpoint to move.
         current = self.current[d]
         forced = None
         for p, v in changed.items():
             for dep, bounds in self.f.needs[p, v].items():
-                value = changed.get(dep, current.get(dep))
+                value = changed.get(dep, pinned.get(dep, current.get(dep)))
                 if not holds(p[0], value, bounds):
-                    if dep in changed or value is None:
+                    if dep in changed or dep in pinned or value is None:
                         return False
                     forced = dep
             for parent, bounds in self.parents[d].get(p, {}).items():
                 if parent not in changed and not holds(p[0], v, bounds):
+                    if parent in pinned:
+                        return False
                     forced = parent
         return forced
 
@@ -77,7 +86,7 @@ class Plan:
 
         def extend(extra, remaining):
             nonlocal best, limit
-            problem = self.conflict(d, pinned | extra)
+            problem = self.conflict(d, extra)
             if problem is None:
                 best = extra
                 limit = len(extra) - 1
@@ -187,6 +196,6 @@ class Plan:
                 continue
             for d, current in self.current.items():
                 if p in current and p not in self.selected[d] and current[p] < target:
-                    if self.conflict(d, self.selected[d] | {p: target}) is None:
+                    if self.conflict(d, {p: target}) is None:
                         self.add(d, {p: target})
         return self.result()
