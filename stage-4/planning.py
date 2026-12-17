@@ -114,7 +114,9 @@ class Plan:
         ranked = []
         closers = {}
         for d, current in self.current.items():
-            for aid, (_, due) in self.f.open[d].items():
+            for aid, (_, due, _) in self.f.open[d].items():
+                if self.f.until(d, aid, self.day) is not None:
+                    continue
                 a = self.f.advisories[aid]
                 p = package(a)
                 v = current[p]
