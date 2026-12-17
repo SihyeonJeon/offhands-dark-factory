@@ -813,7 +813,7 @@ def baseline_policy_matches_model(c, o):
 
 
 # ================================================================ volume
-@test("R331", "R12", "R219", slow=True)
+@test("R331", "R12", "R219", "R11", "R13", "D13", slow=True)
 def late_scans_and_known_reads_at_full_volume(c, o):
     rnd = random.Random(13)
     teams = [{"team_id": f"team{i:02d}", "token": f"tok-v4-{i}"} for i in range(20)]
@@ -861,6 +861,34 @@ def late_scans_and_known_reads_at_full_volume(c, o):
     slow = sorted((round(r.elapsed, 3), q) for r, q in zip(rs, queries) if r.elapsed > 1.0)
     check(not slow and max(worst) < 1.0, f"over 1 s at full volume (R331): reads {slow[:4]}, writes max {max(worst):.3f}")
     print(f"      R331: 50 concurrent as_of/known reads slowest {max(r.elapsed for r in rs):.3f}s; writes/plan max {max(worst):.3f}s")
+    if not o.restart_cmd:
+        return
+    # D13/R11/R12 at full volume: SIGKILL after the whole quarter (no ordinary checkpoint may have run), then
+    # healthy within 60 s, the same answers, reads under 1 s, export/import/reset under 10 s.
+    probe = ["/summary", "/summary?as_of=90&known=120", "/exposures?limit=500&as_of=150", "/deployments/dep007"]
+    before = [c.get(q, OPS).json for q in probe]
+    import time as _t
+    t0 = _t.monotonic()
+    s1.restart(c, o)
+    print(f"      D13/R11: healthy {(_t.monotonic() - t0):.2f}s after SIGKILL at full volume")
+    after = [c.get(q, OPS) for q in probe]
+    check([r.json for r in after] == before, "full-volume state survives SIGKILL (D13/R13)")
+    check(max(r.elapsed for r in after) < 1.0, f"first reads after restart over 1 s (R12): {[round(r.elapsed, 3) for r in after]}")
+    rs = parallel(50, lambda i: c.get(queries[i], OPS))
+    check(all(r.status == 200 for r in rs) and max(r.elapsed for r in rs) < 1.0,
+          f"50 concurrent reads after restart (R331): max {max(r.elapsed for r in rs):.3f}s")
+    e = c.get("/_test/export")
+    expect(e, 200)
+    t1 = _t.monotonic()
+    expect(c.post("/_test/import", raw=e.text), 204)
+    t_imp = _t.monotonic() - t1
+    check([c.get(q, OPS).json for q in probe] == before, "export/import after SIGKILL keeps the answers")
+    t2 = _t.monotonic()
+    W4(c)
+    t_reset = _t.monotonic() - t2
+    check(e.elapsed < 10 and t_imp < 10 and t_reset < 10, f"export {e.elapsed:.2f}s import {t_imp:.2f}s reset {t_reset:.2f}s (R12: 10 s)")
+    print(f"      R12: export {e.elapsed:.2f}s, import {t_imp:.2f}s, reset {t_reset:.2f}s after restart; reads after restart max "
+          f"{max(r.elapsed for r in rs):.3f}s")
 
 
 # ================================================================ runner

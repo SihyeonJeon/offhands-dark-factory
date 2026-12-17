@@ -55,6 +55,6 @@ A test whose service or command is missing is reported as SKIP, never as PASS.
 | R327, R328 | import_stage3_export (exact replay, scan and known floors, no new as_of floor, floors survive stage-4 export/import and SIGKILL) |
 | R329 | stage4_roundtrip |
 | R330 | baseline_policy_matches_model (plans of a POLICY=baseline build compared with model4's policy, acceptances included) |
-| R331 | late_scans_and_known_reads_at_full_volume (500 late scans, amendments, 50 concurrent as_of/known reads, plan with 1000 slots), score4.py |
+| R331 | late_scans_and_known_reads_at_full_volume (500 late scans, amendments, 50 concurrent as_of/known reads, plan with 1000 slots; with `--restart-cmd`, then SIGKILL at full volume: healthy within 60 s (R11), same answers, reads after restart under 1 s, export/import/reset under 10 s), score4.py |
 | D11 | import_stage2_export_floors, import_stage1_export_floors |
 | D13 | sigkill_keeps_every_stage4_answer (needs `--restart-cmd` that SIGKILLs: 40 concurrent acceptances, an amendment, a withdrawal, a late scan, an exploit with since and a final write acknowledged just before the kill; after restart, the model matches now/as_of/known and every key replays its first answer); stage-1 sigkill_restart_keeps_every_answer via `--stage1-tests` |
