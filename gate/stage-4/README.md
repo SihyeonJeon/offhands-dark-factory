@@ -48,3 +48,33 @@ python "$g/mutations.py" stage-4 "$out/mutants"
 ```
 
 For the original and each fresh copy separately, run PORT=18484 DB=:memory: python -B server.py from that folder. Run probe.py, shipped checks and independent tests against the local URL, recording failures by fault. Check that the control passes first. Faults target the 14-day boundary, scan and flag knowledge, frozen deadlines, overlapping acceptances, overdue suppression and withdrawals. The generator stops if a source anchor has changed.
+
+### Timing diagnostics and crash recovery
+
+Use a disposable container of the clean image. For diagnostic runs only, mount
+gate4-watch.py read-only as /watch.py and run python -B /watch.py. This wraps
+Service.save with monotonic timestamps and returns the elapsed nanoseconds
+in a diagnostic response header. The application files remain unchanged.
+Run each profile and size in a fresh driver process. Use POLICY=baseline
+for the baseline container and leave POLICY unset for the default container.
+
+```sh
+python -u gate4-instrument.py . "$URL" baseline "$REF" --profile standard --size normal
+```
+
+Repeat with largest and the other profiles, then run default against the same
+references. The observation timeout is 10 seconds to capture the complete
+slow response. Inspect every latency record with over=true, even if the audit
+completes. The gate flags ordinary raw wall time over one second and wall time
+less overlapping client GC over 800 ms. Reset and import have ten seconds.
+GC-adjusted time can understate server work that ran concurrently with GC.
+The isolated harness and restart tests use the original image entrypoint.
+
+To verify D13, use a fresh disposable clean container named gate4-default.
+The following resets it, writes concurrent advisories, kills it under load,
+starts it again, inspects the journal and visible state before retrying, then
+compares each acknowledged status and body byte for byte.
+
+```sh
+python gate4-kill.py . "$URL"
+```

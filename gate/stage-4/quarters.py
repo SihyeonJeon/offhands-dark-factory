@@ -76,7 +76,10 @@ def history(m):
                 conn.request('GET',path,headers={'Authorization':'Bearer '+m.ops})
                 response=conn.getresponse()
                 raw=response.read()
-                elapsed=time.monotonic()-start
+                end=time.monotonic()
+                elapsed=end-start
+                if hasattr(m.service,'observe_batch'):
+                    elapsed=m.service.observe_batch(start,end,path,response.status)
                 assert response.status==200,(path,day,response.status)
                 return day,dep,elapsed,raw,known
             finally:
