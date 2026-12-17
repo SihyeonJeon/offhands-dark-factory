@@ -739,6 +739,47 @@ def import_stage1_export_floors(c, o):
 
 
 # ================================================================ baseline differential
+@test("D13", "R13", "R73", "R305", "R320", "R319", "R306", "R314")
+def sigkill_keeps_every_stage4_answer(c, o):
+    """D13 (ledger a7eedc7): every acknowledged stage-4 write survives a SIGKILL restart: 40 concurrent
+    acceptances, an amendment, a withdrawal, a late scan, an exploit with since, and a write answered just
+    before the kill. After the restart the service matches the model now, as_of and known, and every key
+    replays its first answer."""
+    if not o.restart_cmd:
+        raise Skip("no --restart-cmd given")
+    deps = [{"deployment_id": f"k{i}", "team_id": f"t{i % 2 + 1}", "criticality": 1 + i % 5,
+             "windows": [0, 1, 2, 3, 4, 5, 6]} for i in range(10)]
+    w = W4(c, base_reset(deployments=deps))
+    w.releases("libz", ["1.0.0", "2.0.0"])
+    for i in range(10):
+        w.scan(f"k{i}", [(None, "libz", "1.0.0")], 1)
+    for j in range(6):
+        adv(w, f"K{j}", ranges=[{"introduced": None, "fixed": "2.0.0"}], sev=40 + j, day=2)
+    w.amend("K0", 3, severity=90)
+    w.withdraw("K5", 3)
+    pairs = [(f"k{i}", f"K{j}", 6 + (i + j) % 5) for i in range(10) for j in range(4)]
+    rs = parallel(len(pairs), lambda n: c.post("/acceptances", {"deployment_id": pairs[n][0], "advisory_id": pairs[n][1],
+                                                                "until": pairs[n][2], "day": 6}, OPS, key=f"d13-acc-{n}"))
+    for (dep, aid, until), r in zip(pairs, rs):
+        want = {"acceptance": {"deployment_id": dep, "advisory_id": aid, "from": 6, "until": until}}
+        check(r.status == 201 and r.json == want, f"concurrent acceptance {dep}/{aid}: {r!r}")
+        w.m.accept(dep, aid, until, 6)
+    w.scan("k9", [(None, "libz", "2.0.0")], 2)                      # late scan, 4 below the highest day
+    w.exploit("K1", 6, since=2)
+    last = w.amend("K2", 6, ranges=[{"introduced": "1.0.0", "fixed": "2.0.0"}], key="d13-last")
+    before = (s1.all_exposures(c, OPS), c.get("/summary", OPS).json)
+    s1.restart(c, o)
+    check((s1.all_exposures(c, OPS), c.get("/summary", OPS).json) == before, "exposures and summary survive SIGKILL (D13)")
+    w.all_matches("after SIGKILL (D13)")
+    for n, (dep, aid, until) in enumerate(pairs):
+        r = c.post("/acceptances", {"deployment_id": dep, "advisory_id": aid, "until": until, "day": 6}, OPS, key=f"d13-acc-{n}")
+        check(r.status == 201 and r.json == rs[n].json, f"acceptance replay after SIGKILL (R73): {r!r}")
+    r = c.post("/advisories/K2/amendments", {"day": 6, "ranges": [{"introduced": "1.0.0", "fixed": "2.0.0"}]}, FEED, key="d13-last")
+    check(r.status == 200 and r.json == last.json, f"last answer before the kill replays (D13/R73): {r!r}")
+    expect(c.post("/plans", {"day": 5, "slots": 1}, OPS), 409, "stale_time", "highest day 6 survives SIGKILL")
+    expect(c.post("/advisories/K5/amendments", {"day": 6, "severity": 1}, FEED), 409, "withdrawn", "withdrawal survives SIGKILL")
+
+
 @test("R330", "R223", needs="baseline_url")
 def baseline_policy_matches_model(c, o):
     cb = Client(o.baseline_url)
@@ -879,7 +920,7 @@ def main():
         for t in TESTS:
             for r in t["reqs"]:
                 cov.setdefault(r, []).append(t["name"])
-        for r in [f"R{n}" for n in range(301, 332)] + ["D9", "D10", "D11", "D12"]:
+        for r in [f"R{n}" for n in range(301, 332)] + ["D9", "D10", "D11", "D12", "D13"]:
             print(f"{r:5s} {', '.join(cov.get(r, [])) or '-- ' + NOTES.get(r, 'NOT COVERED')}")
         return 0
     sel = lambda ts: [t for t in ts if (not o.k or any(k in t["name"] or k in t["reqs"] for k in o.k))
