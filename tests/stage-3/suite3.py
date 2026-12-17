@@ -565,6 +565,172 @@ def plans_random_with_requirements(c, o):
         w.assert_matches(f"world {rnd_world}")
 
 
+@test("R213", "R214", "R32")
+def as_of_after_reset(c, o):
+    w = W3(c)
+    w.release("libz", "1.0.0")
+    w.scan("d1", [(None, "libz", "1.0.0")], day=3)
+    w.advisory("A", "libz", [{"introduced": None, "fixed": None}], day=5)
+    w = W3(c)                                                  # reset: highest accepted day 0, history gone
+    expect(c.get("/summary?as_of=1", OPS), 422, "validation_failed", "after reset only day 0 exists (R213/R32)")
+    r = c.get("/summary?as_of=0", OPS)
+    check(r.json == {"day": 0, "open_exposures": 0, "overdue": 0, "exploited_open": 0, "risk": 0},
+          f"day 0 after reset is empty, not the old day 0 (R214/R32): {r.json}")
+    check(w.get_dep("d1", 0).json["deployment"]["last_scan_day"] is None, "old scans gone (R32)")
+
+
+@test("R201", "R70", "R71", "R204")
+def concurrent_same_key_release_with_requires(c, o):
+    w = W3(c)
+    body = {"ecosystem": "wren", "package": "app", "version": "1.0.0-rc.1", "day": 2, "requires": [rq("libz", "1.0.0", None)]}
+    rs = parallel(30, lambda i: c.post("/releases", body, FEED, key="same-key"))
+    check(all(r.status == 201 for r in rs) and len({r.text for r in rs}) == 1,
+          f"30 concurrent repeats of one key: one release, the same answer (R70/R71): {sorted({(r.status, r.text) for r in rs})}")
+    w.m.release("wren", "app", "1.0.0-rc.1", 2, body["requires"])
+    check(rs[0].json == w.m.release_view("wren", "app", "1.0.0-rc.1", 2), f"record (R204): {rs[0].json}")
+    other = dict(body, requires=[])
+    r = c.post("/releases", other, FEED, key="same-key")
+    expect(r, 409, what="same key, different body (R71)")
+    rs = parallel(20, lambda i: c.post("/releases", dict(body, version=f"1.0.{i}"), FEED))
+    check(all(r.status == 201 for r in rs), "20 distinct concurrent releases with requires")
+    r = c.post("/releases", dict(body, version="1.0.0-rc.1"), FEED)
+    expect(r, 409, "already_released")
+
+
+@test("R214", "R222", "R13", "R73")
+def sigkill_keeps_history_and_requires(c, o):
+    if not o.restart_cmd:
+        raise Skip("needs --restart-cmd")
+    w = W3(c)
+    w.release("libz", "1.0.0")
+    w.release("api", "1.0.0", requires=[rq("libz", None, "2.0.0")])
+    w.scan("d1", [(None, "libz", "1.0.0"), (None, "api", "1.0.0")], day=1)
+    w.advisory("A", "libz", [{"introduced": None, "fixed": "2.0.0"}], sev=95, day=2)
+    w.change("d1", 3, criticality=1, windows=[4])
+    w.release("libz", "2.0.0", day=4)
+    k = c.post("/releases", {"package": "api", "version": "2.0.0", "day": 4, "requires": [rq("libz", "2.0.0", None)]},
+               FEED, key="kill-k")
+    expect(k, 201)
+    w.m.release("plain", "api", "2.0.0", 4, [rq("libz", "2.0.0", None)])
+    w.m.snap()
+    before = [(s1.all_exposures(c, OPS, as_of=d), c.get(f"/summary?as_of={d}", OPS).json,
+               c.get(f"/deployments/d1?as_of={d}", OPS).json) for d in range(5)]
+    s1.restart(c, o)
+    after = [(s1.all_exposures(c, OPS, as_of=d), c.get(f"/summary?as_of={d}", OPS).json,
+              c.get(f"/deployments/d1?as_of={d}", OPS).json) for d in range(5)]
+    check(before == after, "as_of history survives SIGKILL (R13/R214)")
+    r = c.post("/releases", {"package": "api", "version": "2.0.0", "day": 4, "requires": [rq("libz", "2.0.0", None)]},
+               FEED, key="kill-k")
+    check(r.status == 201 and r.json == k.json, f"replay after SIGKILL (R73): {r!r}")
+    r = w.plan(11, 5)                       # requires survived the restart: the set must move both
+    ups = sorted((u["package"], u["version"]) for u in r.json["plan"]["upgrades"])
+    check(ups == [("api", "2.0.0"), ("libz", "2.0.0")], f"requires survive restart (R13): {ups}")
+    for d in range(12):
+        w.assert_matches(f"after restart as_of {d}", as_of=d)
+
+
+@test("R205", "R207", "R209", "R210", "R212", "R214", "R215", "R216", "R217", "R118", "R123", "R127")
+def random_walk_stage3_vs_model(c, o):
+    rnd = random.Random(o.seed * 101)
+    deps = [{"deployment_id": f"dep{i}", "team_id": f"t{i % 2 + 1}", "criticality": rnd.randint(1, 5),
+             "windows": sorted(rnd.sample(range(7), rnd.randint(2, 5)))} for i in range(6)]
+    w = W3(c, base_reset(deployments=deps))
+    vers = {"plain": ["1.0.0", "1.1.0", "2.0.0", "2.1.0"], "wren": ["1.0.0-rc.1", "1.0.0", "1.1.0", "2.0.0"],
+            "heron": ["1.0", "1.1rc1", "1.1", "2.0"], "crane": ["1.0~rc1", "1.0", "1.0-1", "2.0"]}
+    names = ["pa", "pb", "pc", "pd"]
+    released = {}
+    day, nadv = 0, 0
+    for step in range(260):
+        if rnd.random() < 0.12:
+            day += 1
+        eco = rnd.choice(["plain", "wren", "heron", "crane"])
+        pkg = rnd.choice(names)
+        k = rnd.random()
+        if k < 0.25:
+            v = rnd.choice(vers[eco])
+            if w.m.released_as(eco, pkg, v) is not None:
+                continue
+            reqs = []
+            for q in rnd.sample([n for n in names if n != pkg], rnd.randint(0, 2)):
+                a, b = sorted(rnd.sample(range(5), 2))
+                reqs.append(rq(q, vers[eco][a] if a < 4 and rnd.random() < 0.5 else None,
+                               vers[eco][b] if b < 4 and rnd.random() < 0.6 else None))
+            w.release(pkg, v, day, eco, requires=reqs)
+            released.setdefault((eco, pkg), []).append(v)
+        elif k < 0.37:
+            a, b = sorted(rnd.sample(range(4), 2))
+            nadv += 1
+            w.advisory(f"ADV{nadv:03d}", pkg, [{"introduced": None if rnd.random() < 0.5 else vers[eco][a],
+                                                "fixed": vers[eco][b]}], eco=eco, sev=rnd.randint(0, 100), day=day)
+        elif k < 0.40 and released.get((eco, pkg)):
+            v = rnd.choice(released[(eco, pkg)])
+            if (eco, pkg, w.m.released_as(eco, pkg, v)) not in w.m.yanked:
+                w.yank(pkg, v, day, eco)
+        elif k < 0.43:
+            frm = day + rnd.randint(0, 3)
+            w.freeze(rnd.choice(deps)["deployment_id"], frm, frm + rnd.randint(0, 2), day)
+        elif k < 0.46 and w.m.advisories:
+            aid = rnd.choice(sorted(w.m.advisories))
+            if w.m.advisories[aid]["exploited_day"] is None:
+                w.exploit(aid, day)
+        elif k < 0.50:
+            w.change(rnd.choice(deps)["deployment_id"], day, criticality=rnd.randint(1, 5))
+        elif k < 0.80:
+            e2 = rnd.choice(["plain", "wren"])
+            pk = [(e2, p, rnd.choice(released[(e2, p)])) for p in rnd.sample(names, rnd.randint(1, 4))
+                  if released.get((e2, p))]
+            w.scan(rnd.choice(deps)["deployment_id"], pk, day)
+        else:
+            if day in w.m.plans:
+                day += 1
+            w.carry_out(w.plan(day, rnd.choice([1, 2, 3, 5, 9])), day)
+        if step % 40 == 39:
+            w.assert_matches(f"step {step} seed {o.seed}")
+            d = rnd.randint(0, w.m.day)
+            w.assert_matches(f"step {step} seed {o.seed} as_of {d}", as_of=d)
+    for d in range(w.m.day + 1):
+        w.assert_matches(f"end as_of {d}", as_of=d)
+
+
+@test("R223", "R209", "R210", "R212", needs="baseline_url")
+def baseline_policy_matches_model(c, o):
+    """Against a build started with POLICY=baseline: every plan equals the examiner's R223 starting policy.
+    Ties among fewest-upgrade sets are broken by package then oldest version in the model; worlds here
+    are drawn so that such ties are rare, and any difference is printed in full for a spec reading."""
+    cb = Client(o.baseline_url)
+    rnd = random.Random(o.seed * 7919)
+    diffs = []
+    for world in range(8):
+        deps = [{"deployment_id": f"d{i}", "team_id": "t1", "criticality": rnd.randint(1, 5),
+                 "windows": sorted(rnd.sample(range(7), rnd.randint(3, 7)))} for i in range(5)]
+        w = W3(cb, base_reset(deployments=deps))
+        eco = rnd.choice([None, "wren"])
+        names = ["pa", "pb", "pc", "pd", "pe"]
+        vers = ["1.0.0", "1.1.0", "2.0.0", "2.1.0"]
+        for p in names:
+            for v in vers:
+                reqs = []
+                for q in rnd.sample([n for n in names if n != p], rnd.randint(0, 2)):
+                    lo, hi = sorted(rnd.sample(range(len(vers) + 1), 2))
+                    reqs.append(rq(q, vers[lo] if lo < len(vers) and rnd.random() < 0.6 else None,
+                                   vers[hi] if hi < len(vers) and rnd.random() < 0.7 else None))
+                w.release(p, v, eco=eco, requires=reqs)
+        for d in deps:
+            w.scan(d["deployment_id"], [(eco, p, rnd.choice(vers[:2])) for p in rnd.sample(names, rnd.randint(2, 5))])
+        for i, p in enumerate(names):
+            w.advisory(f"A{i}", p, [{"introduced": None, "fixed": rnd.choice(vers[1:])}], eco=eco,
+                       sev=rnd.randint(30, 100), lik=rnd.randint(1, 50), day=0)
+        for day in range(1, 6):
+            slots = rnd.choice([1, 2, 3, 4, 8])
+            want = w.m.starting_policy(day, slots)
+            r = w.plan(day, slots)
+            got = r.json["plan"]["upgrades"]
+            if sorted(map(json.dumps, got)) != sorted(map(json.dumps, want)):
+                diffs.append(f"world {world} day {day} slots {slots}:\n   product {got}\n   model   {want}")
+            w.carry_out(r, day)
+    check(not diffs, f"POLICY=baseline plans differ from the R223 model in {len(diffs)} plans:\n " + "\n ".join(diffs[:4]))
+
+
 # ================================================================ E. export / import
 @test("R222", "R74", "R75", "R76")
 def stage3_roundtrip_keeps_requires_and_history(c, o):
@@ -801,6 +967,7 @@ def main():
     ap.add_argument("--stage2-url", default=None, help="a running stage-2/ b0f0b12 service (R220)")
     ap.add_argument("--stage1-tests", action="store_true")
     ap.add_argument("--stage2-tests", action="store_true")
+    ap.add_argument("--baseline-url", default=None, help="the product started with POLICY=baseline (R223)")
     ap.add_argument("--restart-cmd", default=None)
     ap.add_argument("--chrome", default="/usr/bin/google-chrome")
     ap.add_argument("-k", action="append", default=[])
@@ -848,7 +1015,7 @@ def main():
 
 
 NOTES = {
-    "R223": "model3.Model3.starting_policy implements it; score3.py compares builds on world_3 quarters.",
+    "R223": "with --baseline-url; score3.py uses the baseline build as the zero mark.",
     "R224": "score3.py plays world_3.make_quarter(seed, profile=...) for every profile against two builds.",
 }
 
