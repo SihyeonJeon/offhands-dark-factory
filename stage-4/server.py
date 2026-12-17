@@ -129,6 +129,10 @@ class Service:
         # journal writes need not wait for a disk flush per response. Host
         # power loss can roll back changes since the last sync.
         self.db.execute("PRAGMA synchronous=NORMAL")
+        # A threshold checkpoint syncs both files during an ordinary commit
+        # and the next writer syncs a new WAL header. Keep the quarter in
+        # the WAL until a reset or import replaces the journal instead.
+        self.db.execute("PRAGMA wal_autocheckpoint=0")
         self.db.execute("CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY, data BLOB)")
         self.fleet = project(self.rows())
         self.lock = threading.Lock()
@@ -142,6 +146,10 @@ class Service:
         # including a refusal that changes only the retry history.
         self.snapshot = None
         try:
+            if replace:
+                # Checkpoint before BEGIN so the replacement itself starts
+                # the new WAL. A kill here still leaves the old state intact.
+                self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
             with self.db:
                 if replace:
                     self.db.execute("DELETE FROM events")
