@@ -324,6 +324,7 @@ def as_of_matches_live_reads_at_end_of_each_day(c, o):
     for p in pkgs:
         w.releases(p, ["1.0.0", "1.1.0", "2.0.0"])
     w.release("pe", "1.0.0", requires=[rq("pa", None, "2.0.0"), rq("pb")])
+    w.release("pe", "1.1.0", requires=[rq("pd", "1.1.0", None)])
     w.release("pe", "2.0.0", requires=[rq("pc")])
     captured = {}
     nadv = 0
@@ -356,8 +357,8 @@ def as_of_matches_live_reads_at_end_of_each_day(c, o):
                 if day not in w.m.plans:
                     w.carry_out(w.plan(day, rnd.choice([1, 2, 5])), day)
         # a refused request (stale) must not show in any day's history
-        if day > 2:
-            w.release("pa", "9.9.9", day=day - 2, status=409, code="stale_time")
+        if w.m.day > 0:
+            w.release("pa", "9.9.9", day=w.m.day - 1, status=409, code="stale_time")
         capture(day)
     top = w.m.day
     for d in range(0, top + 1):
