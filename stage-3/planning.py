@@ -137,3 +137,56 @@ class Plan:
                         break
             else:
                 return self.result()
+
+    def optimize(self, candidates, choices):
+        # Every closable deployment/package contributes a nomination,
+        # even if the preferred target is not jointly installable.
+        groups = defaultdict(list)
+        alternatives = {}
+
+        def targets(p, current, preferred):
+            key = p, current, preferred
+            if key not in alternatives:
+                masks = choices[p][1]
+                alternatives[key] = [preferred] + [
+                    v for v in reversed(self.options[p, current])
+                    if v != preferred and masks[current] & ~masks[v]]
+            return alternatives[key]
+
+        for cost, d, p, preferred in candidates:
+            groups[p, preferred, d if p[0] == "plain" else ""].append((cost, d))
+        ranked = sorted((sum(c for c, _ in rows), slot) for slot, rows in groups.items())
+        for _, (p, preferred, owner) in ranked:
+            if owner and len(self.used) == self.slots:
+                continue
+            for _, d in sorted(groups[p, preferred, owner]):
+                if p in self.selected[d]:
+                    continue
+                current = self.current[d][p]
+                options = targets(p, current, preferred)
+                # Prefer an affordable standalone fix for non-shared slots.
+                extra = None
+                if owner:
+                    extra = self.bundle(d, p, options, single=True)
+                if not extra:
+                    extra = self.bundle(d, p, options, newest=True)
+                if extra:
+                    self.add(d, extra)
+
+        # A failed nomination cannot become feasible later: a later plan
+        # plus a closing extension would also have been a valid extension
+        # when that nomination was examined (same deployment, no more slots).
+        # Add further safe single moves only on slots already purchased.
+        for slot in sorted(self.used):
+            if len(slot) != 2:
+                continue
+            p, target = slot
+            if p not in choices:
+                choices[p] = self.f.choices(p)
+            if choices[p][1][target]:
+                continue
+            for d, current in self.current.items():
+                if p in current and p not in self.selected[d] and current[p] < target:
+                    if self.conflict(d, self.selected[d] | {p: target}) is None:
+                        self.add(d, {p: target})
+        return self.result()

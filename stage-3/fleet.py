@@ -218,9 +218,11 @@ class Fleet(History):
         return ids, masks, latest
 
     def plan(self, day, slots):
-        return Plan(self, day, slots).baseline()
         if not slots:
             return []
+        planner = Plan(self, day, slots)
+        if os.getenv("POLICY") == "baseline":
+            return planner.baseline()
         choices = {}
         scores = {}
         candidates = []
@@ -280,28 +282,4 @@ class Fleet(History):
                     scores[key] = best[0], best[1]
                     candidates.append((-best[0] * dep["criticality"], d, p, best[1]))
 
-        # Each pair nominated exactly one slot. Groups are disjoint, so
-        # selecting the largest combined gains cannot double-book a pair.
-        groups = defaultdict(list)
-        for cost, d, p, target in candidates:
-            groups[p, target, d if p[0] == "plain" else ""].append((cost, d))
-        ranked = sorted((sum(c for c, _ in rows), slot) for slot, rows in groups.items())
-        upgrades = []
-        taken = set()
-        for _, slot in ranked[:slots]:
-            p, target, _ = slot
-            for _, d in sorted(groups[slot]):
-                upgrades.append(self.upgrade(d, p, target))
-                taken.add((d, p))
-        # A shared slot with a clean target can also help deployments
-        # that have no currently fixable advisory, without extra time.
-        for _, (p, target, owner) in ranked[:slots]:
-            if owner or choices[p][1][target]:
-                continue
-            for d in sorted(self.deps):
-                text = self.running[d].get(p)
-                if (text and (d, p) not in taken and self.eligible(d, day)
-                        and version(p[0], text) < target):
-                    upgrades.append(self.upgrade(d, p, target))
-                    taken.add((d, p))
-        return upgrades
+        return planner.optimize(candidates, choices)
