@@ -18,7 +18,6 @@ class History:
         self.archives = defaultdict(list)
         self.accepted = defaultdict(dict)
         self.discovered = {}
-        self.flag_days = []
         self.cache = {}
 
     def roots(self, running):
@@ -127,57 +126,59 @@ class History:
         return (aid in self.discovered and self.discovered[aid] <= known
                 and self.advisories[aid]["exploited_day"] <= day)
 
+    def totals(self, d, rows):
+        # For fixed open rows, criticality scales the entire subtotal.
+        # Store steps where the lateness multiplier or exploitation changes.
+        changes = defaultdict(lambda: [0, 0, 0])
+        initial = changes[0]
+        corrections = []
+        spans = self.accepted[d]
+        for aid, (_, due, severity) in rows.items():
+            since = self.advisories[aid]["exploited_day"]
+            if aid in spans or (since is not None and since < self.discovered[aid]):
+                corrections.append((aid, due, severity))
+                continue
+            initial[2] += severity
+            later = changes[due+1]
+            later[0] += 1
+            later[2] += severity * 4
+            if since is not None:
+                changes[since][1] += 1
+                changes[since][2] += severity * 9
+                changes[max(since, due+1)][2] += severity * 36
+        steps = []
+        late = flags = value = 0
+        for start, (n, f, v) in sorted(changes.items()):
+            late += n
+            flags += f
+            value += v
+            steps.append((start, late, flags, value))
+        return steps, corrections
+
     def summary(self, day=None, known=None):
         if day is None:
             day = self.day
         if known is None:
             known = self.day
         total = late = flagged = risk = 0
-        prefix = bisect_right(self.flag_days, known)
         for d in self.deps:
             dep, _, _, rows = self.at(d, day, known)
             total += len(rows)
             if not rows:
                 continue
-            # Changes to exposure maps invalidate the cache on write.
-            # Reuse a subtotal until a deadline, flag or acceptance changes.
-            key = d, id(rows), prefix
-            cached = self.cache.get(key)
-            if cached is None or not cached[0] <= day < cached[1]:
-                lo, hi = 0, float("inf")
-                n = flags = value = 0
-                spans = self.accepted[d]
-                for aid, (_, due, severity) in rows.items():
-                    if due < day:
-                        lo = max(lo, due+1)
-                    else:
-                        hi = min(hi, due+1)
-                    active = False
-                    if aid in self.discovered and self.discovered[aid] <= known:
-                        since = self.advisories[aid]["exploited_day"]
-                        if since <= day:
-                            flags += 1
-                            active = True
-                            lo = max(lo, since)
-                        else:
-                            hi = min(hi, since)
-                    if aid in spans:
-                        for start, end in spans[aid]:
-                            if start > day:
-                                hi = min(hi, start)
-                                break
-                            lo = max(lo, start)
-                            if end >= day:
-                                hi = min(hi, end+1)
-                            else:
-                                lo = max(lo, end+1)
-                        if self.until(d, aid, day) is not None:
-                            continue
+            key = d, id(rows)
+            if key not in self.cache:
+                self.cache[key] = self.totals(d, rows)
+            steps, corrections = self.cache[key]
+            _, n, flags, value = steps[bisect_right(steps, day, key=lambda item: item[0])-1]
+            for aid, due, severity in corrections:
+                active = self.flagged(aid, day, known)
+                flags += active
+                if self.until(d, aid, day) is None:
                     n += day > due
                     value += severity * (10 if active else 1) * (5 if day > due else 1)
-                cached = self.cache[key] = lo, hi, n, flags, value
-            late += cached[2]
-            flagged += cached[3]
-            risk += cached[4] * dep["criticality"]
+            late += n
+            flagged += flags
+            risk += value * dep["criticality"]
         return dict(day=day, open_exposures=total, overdue=late,
                     exploited_open=flagged, risk=risk)

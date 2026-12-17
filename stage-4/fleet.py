@@ -153,7 +153,7 @@ class Fleet(History):
                 require(since >= a["published_day"], 409, "before_publication")
                 a["exploited_day"] = since
                 self.discovered[ident] = day
-                self.flag_days.append(day)
+                self.cache.clear()
                 self.advisories[ident] = self.by_package[package(a)][ident] = a
             else:
                 if op == "amendments":
