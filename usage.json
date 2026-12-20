@@ -1,0 +1,24 @@
+{
+  "workspace": "/data/darkfactory/run1",
+  "sessions": 4,
+  "models": {
+    "claude-opus-5-5": {
+      "input": 2194,
+      "cache_write": 1430133,
+      "cache_read": 159108321,
+      "output": 571476,
+      "first": "2026-12-16T23:16:19.579Z",
+      "last": "2026-12-17T04:03:17.150Z",
+      "sessions": 2
+    },
+    "gpt-6.3-astra": {
+      "input": 1753176,
+      "cache_write": 0,
+      "cache_read": 238921471,
+      "output": 291449,
+      "first": "2026-12-16T23:17:54.687Z",
+      "last": "2026-12-17T04:02:56.853Z",
+      "sessions": 2
+    }
+  }
+}
