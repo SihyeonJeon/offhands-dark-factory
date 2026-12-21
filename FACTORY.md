@@ -123,6 +123,8 @@ Stage 4 imported its own largest standard seed 991 export (180 days) in 6.855 s.
 
 ### Disclosures and limits
 
+The demo video uses ElevenLabs synthetic narration and was edited after the run.
+
 BAND supplied 45,519 bytes of briefing to lead and 44,756 to examiner, including their mandates. Claude used `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`, strict MCP configuration and disallowed `mcp__claude_ai_Slack`, `mcp__claude_ai_Make`, `mcp__claude_ai_higgsfield` and `mcp__claude_ai_Claude_Docs`. The offered servers were jam and jam_tasks.
 
 Claude listed 16 native skills. The logs show no call loading them.

@@ -1,5 +1,7 @@
 # Offhands Dark Factory
 
+Demo video https://youtu.be/Qb1HgolNHIo
+
 Offhands entered the Exposure track of the Starfield × BAND Dark Factory Hackathon. The four seats built a service that tracks software deployments, computes exposure to advisories and plans daily upgrades. The lead closed Stage 4 at `3f5d6fa`. That folder passed 32 of 32 shipped checks in isolated mode.
 
 [FACTORY.md](FACTORY.md) records the dispatch, reviews, rejected revisions, costs and sample results.
